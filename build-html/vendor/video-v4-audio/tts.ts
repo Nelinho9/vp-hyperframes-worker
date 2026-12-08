@@ -437,7 +437,10 @@ export async function materializeVoiceFiles(
         results[idx] = { segment: ordinal, frame_number: seg.frame_number, status: 'skipped', error: 'TTS_BUDGET_EXHAUSTED' };
         continue;
       }
-      results[idx] = await synthesizeSegment({ ...io, deadlineMs: startedAt + budgetMs }, { ordinal, frameNumber: seg.frame_number, text: seg.text });
+      results[idx] = await synthesizeSegment(
+        { ...io, deadlineMs: startedAt + budgetMs },
+        { ordinal, frameNumber: seg.frame_number, text: seg.text, windowStart: seg.start, windowEnd: seg.end },
+      );
     }
   }
 

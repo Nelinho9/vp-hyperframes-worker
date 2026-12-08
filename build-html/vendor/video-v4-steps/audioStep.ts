@@ -101,8 +101,9 @@ Return a JSON object with:
 - Word timings are required when narration exists.
 - All start/end/word_timings use ABSOLUTE PROJECT SECONDS (not per-scene offsets).
 - Narration length budget (non-negotiable — voice-fit gate): each segment's text
-  MUST be speakable inside its own frame. PT ~9 characters per second
-  (3s → max ~27 chars; 4.2s → max ~38 chars); other languages ~13 per second.
+  MUST be speakable inside its own frame with breathing margin. PT ~8.5 chars/s
+  (3s → max ~25 chars; 4.2s → max ~35 chars); other languages ~11 chars/s
+  (3s → max ~33 chars; 4.2s → max ~46 chars).
   Take the text from SCRIPT.md and SHORTEN when needed — never expand, never
   invent. Longer text fails synthesis fitting and the video ships mute.
 - Each segment start/end must align with the corresponding storyboard frame.

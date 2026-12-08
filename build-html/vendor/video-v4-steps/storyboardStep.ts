@@ -81,9 +81,9 @@ Return a JSON object with:
   user message ("## Language") — or, when absent, in the same language as the
   brief. Never mix languages; never default to English for a non-English brief.
 - Narration length budget (non-negotiable — voice-fit gate): each frame's
-  narration MUST be speakable inside its own duration. Rate depends on
-  ## Language: PT ~9 characters per second (3s → max ~27 chars; 4.2s → max
-  ~38 chars); other languages ~13 per second (3s → max ~40 chars). Shorter is
+  narration MUST be speakable inside its own duration with breathing margin.
+  PT ~8.5 characters per second (3s → max ~25 chars; 4.2s → max ~35 chars);
+  other languages ~11 per second (3s → max ~33 chars). Shorter is
   always fine; longer fails the voice gate and the video ships mute.
 
 ## STORYBOARD.md format (MANDATORY — machine-parsed)

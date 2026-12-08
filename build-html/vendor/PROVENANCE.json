@@ -1,8 +1,8 @@
 {
   "contract": "build-html-vendor.v1",
   "source_repo": "visttapro (supabase/functions)",
-  "source_commit": "07a936fce3d2a29b678e1a1139b66cd2f9f800d3",
-  "synced_at": "2026-11-23T23:14:36.658Z",
+  "source_commit": "f17b909a2e8afb1dde6e4f24c23967830b4999bf",
+  "synced_at": "2026-12-08T16:37:19.436Z",
   "node_requirement": ">=22.18 (native TypeScript type stripping)",
   "rewrites": [
     {
@@ -33,12 +33,12 @@
     "_shared/videoLlmTransport.ts": "a8bbceb2b00da03bbd62731fdd85a6cb824f44b1b634f276e8342a1c0e00cbe8",
     "video-v4-audio/acoustic.ts": "48f4e75f15449bb98d619757d6f90b3722963265e28c1500e61377ee31a2c229",
     "video-v4-audio/audioMeasure.ts": "5d91056f0ebfc34356db8bae1486c01f891b82075db0c1714bb72ef2f895ee4d",
-    "video-v4-audio/audioPipeline.ts": "24b645f5a30ef9763e8661f15dd0992daa90a575ea3590e6fa5e2a460a8c9b17",
+    "video-v4-audio/audioPipeline.ts": "41fc58c2b80c5e7babdf76ab20a363baed1d9243613696279766e92aa46df091",
     "video-v4-audio/audioTrim.ts": "49ef50e40917ec2bcaa68450c0421adb6d0ee7f68b4e9e7ef324dcabeade12c8",
     "video-v4-audio/music.ts": "493d9ce7270e2235538cccf4d003cf524337389577a66b63b99a3700a66f5d98",
     "video-v4-audio/settings.ts": "bd8fb757706519aa1c7b83e3aa0e79531f89694b9a6da0fcb3efd58e0dd82c27",
-    "video-v4-audio/tts.ts": "e4557c6c7883251de01b3408f958a977d19e876ace63f467b49113af0eeea4f7",
-    "video-v4-audio/voiceFit.ts": "82a6277fc74f835817ae933e063a2b44b6e81a813aebab6ecd999fe7c9b4a846",
+    "video-v4-audio/tts.ts": "cf074b5b8d5d0aabeaa82aff402529f93352fe0c1de85ed85d4e5a8507023a0e",
+    "video-v4-audio/voiceFit.ts": "a64a3f440859e769d9f8eaa3405422a1138be09c3a4ed9b4fc88fba027d1e3fa",
     "video-v4-quality/compositionContext.ts": "81d715ed5c2f1c20e3321090d9f9cae4c7b0012cf75df056b214557ce61860aa",
     "video-v4-quality/deterministic.ts": "bd637e00291352272dbda3f297575445b12a3c56cccda0db1bad9a980ee37014",
     "video-v4-quality/logic.ts": "1bbc8b05cc80a390d984dd7491568a4518da525a1c69af2ec0e31cedef0281f9",
@@ -49,14 +49,14 @@
     "video-v4-steps/acousticAligner.ts": "eaa7568df64b03571fa159eca9bedbecf48a3001011c43fb5075014a147aea28",
     "video-v4-steps/audioInjection.ts": "c08f837e6ec1c360d6230416a0825bf500591e278f4f8312dbc5f5c7996801d5",
     "video-v4-steps/audioMaterialize.ts": "43e498605d2bc43ba09415d1fd20906a6f04f19b59fa46ec61296ba2ade85985",
-    "video-v4-steps/audioStep.ts": "03b136cad594996bda00732bab7d26f0b1f3a852ee1f1c497ea5bab0fed80650",
+    "video-v4-steps/audioStep.ts": "78f00e77d469c8dacd2106ca5e60b4806190373ce0e28ab43b0781c2a454e7a0",
     "video-v4-steps/buildStep.ts": "88434e0c134d37b9c2106ca1649acdcc602082b13c2e46983b5e12c5eeff17ea",
     "video-v4-steps/captionInjection.ts": "43086ce272c0ef7e2c3d4fe190a701ac33df1e4541588ad2425ee93614758fe5",
     "video-v4-steps/captionStyle.ts": "7b7aa1243c9301abae20e3723944157c8e615f7ed599a338dcfa62d4e50aecdd",
     "video-v4-steps/designStep.ts": "7888a019340018fce8fae32e3a7b644c789f09aff41220dc59fa5679d152f08d",
     "video-v4-steps/edgeLint.ts": "75649ae79389e550c5eb55a87699d99b2a9bbe1d31fce959f604077c0d64c9c6",
     "video-v4-steps/mediaUrls.ts": "f2ff98199fcc980c7aab276c6c5a53d659cb996453fd9c0ee53fcb5910716e22",
-    "video-v4-steps/storyboardStep.ts": "96063426f2b0d54320e9945dae871e7e01a6c258fa88a469d9e9992c862454f0",
+    "video-v4-steps/storyboardStep.ts": "a03175296cebb8e1b1fda70d2a0a1e804e9b96647562147c5e08752ca071aa9d",
     "video-v4-steps/visualStep.ts": "b090459f09c367f4757025c09b05164c3ad30525e76b5114e6d2b2e3f9b67d4a",
     "video-voice/logic.ts": "ce8422154d8beed919b44f0afa3febba36b120397c6df273e0da334b50c358dc"
   }

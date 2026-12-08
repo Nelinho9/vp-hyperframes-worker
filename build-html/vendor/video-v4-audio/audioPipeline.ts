@@ -108,7 +108,12 @@ export function makeTtsIo(storage: StorageAdapter, projectId: string, settings: 
 export function liteSegments(meta: Record<string, unknown>): NarrationSegmentLite[] {
   const segments = Array.isArray(meta?.narration_segments) ? meta.narration_segments : [];
   return segments
-    .map((s) => ({ frame_number: Number(s?.frame_number), text: String(s?.text ?? '') }))
+    .map((s) => ({
+      frame_number: Number(s?.frame_number),
+      text: String(s?.text ?? ''),
+      ...(typeof s?.start === 'number' && Number.isFinite(s.start) ? { start: s.start } : {}),
+      ...(typeof s?.end === 'number' && Number.isFinite(s.end) ? { end: s.end } : {}),
+    }))
     .filter((s) => Number.isInteger(s.frame_number) && s.frame_number > 0 && s.text.trim());
 }
 

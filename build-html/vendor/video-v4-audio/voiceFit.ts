@@ -13,7 +13,8 @@ import { resolveLongVoice, type AudioDurationSource } from "./audioMeasure.ts";
 /** Tentativas totais de síntese por segmento (original + 2 reescritas).
  * F12-qualificação: 2 tentativas esgotavam-se com reescritas rejeitadas por
  * excesso de chars em janelas curtas. */
-export const VOICE_FIT_MAX_ATTEMPTS = 3;
+export const VOICE_FIT_MAX_ATTEMPTS = 4;
+export const MIN_VOICE_FIT_CHARS = 10;
 
 /** Heurística conservadora para a reescrita (chars/s). F12-qualificação: 13 é
  * taxa EN; PT mede ~8.5-11c/s no TTS real (projeto 36967e02: 30c→3.52s,
@@ -189,7 +190,27 @@ export async function fitVoiceFilesToWindows(
       const rate = cb.charsPerSec && Number.isFinite(cb.charsPerSec) && cb.charsPerSec > 0
         ? cb.charsPerSec
         : VOICE_FIT_CHARS_PER_SEC;
-      const maxChars = Math.max(20, Math.floor(windowSec * rate));
+      const baseMaxChars = Math.max(MIN_VOICE_FIT_CHARS, Math.floor(windowSec * rate));
+      const measuredSec =
+        typeof file.measured_duration_sec === 'number'
+        && Number.isFinite(file.measured_duration_sec)
+        && file.measured_duration_sec > 0
+          ? file.measured_duration_sec
+          : check.usedFrames > 0
+            ? check.usedFrames / 30
+            : null;
+      const maxChars = attempt > 1
+        ? Math.max(
+            MIN_VOICE_FIT_CHARS,
+            Math.min(
+              baseMaxChars,
+              measuredSec && measuredSec > windowSec
+                ? Math.floor(currentText.length * (windowSec / measuredSec) * 0.9)
+                : baseMaxChars - 2,
+              Math.max(MIN_VOICE_FIT_CHARS, currentText.length - 1),
+            ),
+          )
+        : baseMaxChars;
       // F2 T10: retry só em TRANSIENTE (throw/timeout). `null` = rejeição
       // permanente do contrato (fora de orçamento, JSON, não encurtou) → sem
       // retry, falha explícita como antes.
