@@ -70,6 +70,27 @@ describe('parseRenderJob — modo llm-step', () => {
     }
   });
 
+  it('CANON-24B: quality aceita capture_evidence booleano; outros steps ou não-booleanos falham', () => {
+    for (const val of [true, false]) {
+      const ok = llmStepPayload('quality');
+      (ok.inputs as Record<string, unknown>).capture_evidence = val;
+      ok.input_hash = logicalInputHash(ok);
+      expect(parseRenderJob(ok, 'worker-secret').body.inputs.capture_evidence).toBe(val);
+    }
+
+    const nonQuality = llmStepPayload('design');
+    (nonQuality.inputs as Record<string, unknown>).capture_evidence = true;
+    nonQuality.input_hash = logicalInputHash(nonQuality);
+    expect(() => parseRenderJob(nonQuality, 'worker-secret')).toThrow('INVALID_LLM_STEP_INPUTS');
+
+    for (const bad of ['true', 1, null]) {
+      const p = llmStepPayload('quality');
+      (p.inputs as Record<string, unknown>).capture_evidence = bad;
+      p.input_hash = logicalInputHash(p);
+      expect(() => parseRenderJob(p, 'worker-secret')).toThrow('INVALID_LLM_STEP_INPUTS');
+    }
+  });
+
   it('recusa inputs fora da allowlist (smuggle de keys/HTML), step divergente e URL não-https', () => {
     const smuggle = llmStepPayload();
     (smuggle.inputs as Record<string, unknown>).api_key = LLM_KEY;
@@ -158,6 +179,9 @@ describe('publicJob — step_result allowlist', () => {
         artifacts: [`projects/${PROJECT_ID}/frame.md`, '../../etc/passwd'],
         tokens: { input: 1, output: 2 },
         duration_seconds: 12,
+        score: 8.5,
+        needs_attention: false,
+        timing_source: 'acoustic',
         api_key: LLM_KEY,
         raw_llm_output: 'conteúdo cru',
       },
@@ -166,6 +190,9 @@ describe('publicJob — step_result allowlist', () => {
     expect(pub.step_result.artifacts).toEqual([`projects/${PROJECT_ID}/frame.md`]);
     expect(pub.step_result.tokens).toEqual({ input: 1, output: 2 });
     expect(pub.step_result.duration_seconds).toBe(12);
+    expect(pub.step_result.score).toBe(8.5);
+    expect(pub.step_result.needs_attention).toBe(false);
+    expect(pub.step_result.timing_source).toBe('acoustic');
     expect(JSON.stringify(pub)).not.toContain(LLM_KEY);
     expect(pub.step_result.api_key).toBeUndefined();
     expect(pub.step_result.raw_llm_output).toBeUndefined();

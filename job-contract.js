@@ -66,11 +66,13 @@ export function parseRenderJob(value, workerSecret) {
     const credentialsUrl = body.inputs?.credentials_url;
     if (typeof credentialsUrl !== 'string' || !https(credentialsUrl)) fail('INVALID_CREDENTIALS_URL');
     if (body.inputs?.step !== body.step) fail('INVALID_LLM_STEP_INPUTS');
-    // F2: o quality aceita a revisão esperada (opcional, inteira >= 1).
+    // F2: o quality aceita a revisão esperada (opcional, inteira >= 1) e capture_evidence booleano.
     if (body.inputs?.expected_revision !== undefined
       && (!Number.isSafeInteger(body.inputs.expected_revision) || body.inputs.expected_revision < 1)) fail('INVALID_LLM_STEP_INPUTS');
+    if (body.inputs?.capture_evidence !== undefined
+      && (body.step !== 'quality' || typeof body.inputs.capture_evidence !== 'boolean')) fail('INVALID_LLM_STEP_INPUTS');
     for (const key of Object.keys(body.inputs ?? {})) {
-      if (!['credentials_url', 'step', 'expected_revision'].includes(key)) fail('INVALID_LLM_STEP_INPUTS');
+      if (!['credentials_url', 'step', 'expected_revision', 'capture_evidence'].includes(key)) fail('INVALID_LLM_STEP_INPUTS');
     }
   }
   if (html) {
@@ -170,14 +172,26 @@ export function publicJob(job) {
     ...(Number.isFinite(job.output.mp4_size_bytes) ? { mp4_size_bytes: job.output.mp4_size_bytes } : {}),
   };
   // F2 (plano v2): resultado público do llm-step — allowlist estrita
-  // (artifacts/tokens/duração; sem credenciais nem conteúdo LLM cru).
+  // (artifacts/tokens/duração/telemetria quality+audio; sem credenciais nem conteúdo LLM cru).
   if (job.step_result && typeof job.step_result === 'object') {
     const sr = job.step_result;
     const num = (v) => typeof v === 'number' && Number.isFinite(v);
+    const vfFailures = Array.isArray(sr.voice_fit_failures)
+      ? sr.voice_fit_failures.slice(0, 32).map((f) => ({
+        ...(typeof f?.frame_number === 'number' ? { frame_number: f.frame_number } : {}),
+        ...(typeof f?.code === 'string' ? { code: f.code.slice(0, 64) } : {}),
+        ...(typeof f?.detail === 'string' ? { detail: f.detail.slice(0, 200) } : {}),
+      }))
+      : null;
     out.step_result = {
       ...(Array.isArray(sr.artifacts) ? { artifacts: sr.artifacts.filter((a) => storageRef(a)).slice(0, 32) } : {}),
       ...(sr.tokens && num(sr.tokens.input) && num(sr.tokens.output) ? { tokens: { input: sr.tokens.input, output: sr.tokens.output } } : {}),
       ...(num(sr.duration_seconds) ? { duration_seconds: sr.duration_seconds } : {}),
+      ...(num(sr.score) ? { score: Math.min(10, Math.max(0, sr.score)) } : {}),
+      ...(typeof sr.needs_attention === 'boolean' ? { needs_attention: sr.needs_attention } : {}),
+      ...(sr.timing_source === 'acoustic' || sr.timing_source === 'estimated' ? { timing_source: sr.timing_source } : {}),
+      ...(sr.caption_style === 'hormozi' || sr.caption_style === 'editorial' || sr.caption_style === 'karaoke' ? { caption_style: sr.caption_style } : {}),
+      ...(vfFailures && vfFailures.length > 0 ? { voice_fit_failures: vfFailures } : {}),
     };
   }
   return out;
