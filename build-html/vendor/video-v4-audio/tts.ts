@@ -11,6 +11,7 @@
 import { measureAudioDuration } from "./audioMeasure.ts";
 import { createRespanFetch } from "../_shared/respanTracing.ts";
 import { fitWavTailToWindow } from "./audioTrim.ts";
+import { synthesizeGoogleTts } from "./googleTtsClient.ts";
 import {
   TTS_CREATE_TASK_URL,
   TTS_MAX_RETRIES,
@@ -72,6 +73,10 @@ export interface VoiceFileEntry {
 export interface TtsIo {
   fetchImpl: typeof fetch;
   apiKey: string;
+  provider?: 'google' | 'kie';
+  geminiApiKey?: string;
+  googleTtsModel?: string;
+  ttsFallback?: 'kie' | 'none';
   lang: string;
   voiceName?: string;
   writeBinary(path: string, bytes: Uint8Array, contentType: string): Promise<void>;
@@ -297,6 +302,53 @@ async function downloadTtsResult(
   }
 }
 
+async function finalizeAudioBytes(
+  io: TtsIo,
+  args: { ordinal: number; frameNumber: number; text: string; windowStart?: number; windowEnd?: number },
+  rawBytes: Uint8Array,
+  rawContentType: string,
+  entry: VoiceFileEntry,
+): Promise<VoiceFileEntry> {
+  const { ordinal, frameNumber, text } = args;
+  const ext = detectAudioExtFromBytes(rawBytes);
+  if (!ext) return { ...entry, error: 'UNKNOWN_AUDIO_CONTAINER' };
+
+  // E07: a voz medida pode exceder a janela APENAS por silêncio final do
+  // provider (caso real: 3,24 s para 3,0 s com fala até 2,86 s). Corta-se a
+  // cauda silenciosa até à janela — nunca fala — e a medida é refeita sobre
+  // os bytes efetivamente escritos. Sem janela/medida completa, nada muda e
+  // o gate de fit continua a recusar como antes.
+  let bytes = rawBytes;
+  let measured = measureAudioDuration(bytes, ext);
+  let tailTrim: VoiceFileEntry['tail_trim'];
+  const winStart = typeof args.windowStart === 'number' ? args.windowStart : undefined;
+  const winEnd = typeof args.windowEnd === 'number' ? args.windowEnd : undefined;
+  if (ext === 'wav' && winStart !== undefined && winEnd !== undefined && winEnd > winStart
+    && measured.decodeComplete === true && typeof measured.sampleCount === 'number'
+    && typeof measured.sampleRate === 'number') {
+    const maxSamples = Math.floor((winEnd - winStart) * measured.sampleRate);
+    if (measured.sampleCount > maxSamples) {
+      const fit = fitWavTailToWindow(bytes, { maxSamples });
+      if (fit.applied) {
+        bytes = fit.bytes;
+        measured = measureAudioDuration(bytes, 'wav');
+      }
+      tailTrim = {
+        applied: fit.applied, reason: fit.reason,
+        original_sample_count: fit.originalSampleCount, kept_sample_count: fit.keptSampleCount,
+        speech_end_sample: fit.speechEndSample, trimmed_ms: fit.trimmedMs, max_samples: maxSamples,
+      };
+      io.log?.(`[tts] segment ${ordinal} tail-fit ${fit.reason} ${fit.originalSampleCount}→${fit.keptSampleCount} samples (max ${maxSamples})`);
+    }
+  }
+
+  const path = `${io.basePathFor(ordinal, frameNumber)}.${ext}`;
+  await io.writeBinary(path, bytes, normalizeAudioContentType(rawContentType) || defaultMimeForExt(ext));
+  io.log?.(`[tts] segment ${ordinal} (frame ${frameNumber}) → ${path} (${bytes.length}B)`);
+  io.log?.(`[tts] segment ${ordinal} measured ${measured.durationSec ?? "?"}s (${measured.source})`);
+  return { ...entry, status: 'ok', path, duration_est_sec: estimateSpeechSeconds(text), measured_duration_sec: measured.durationSec, duration_source: measured.source, measured_sample_count: measured.sampleCount ?? null, measured_sample_rate: measured.sampleRate ?? null, decode_complete: measured.decodeComplete === true, ...(tailTrim ? { tail_trim: tailTrim } : {}), ...(winStart !== undefined ? { window_start: winStart } : {}), ...(winEnd !== undefined ? { window_end: winEnd } : {}) };
+}
+
 /**
  * Sintetiza UM segmento: pipeline completo com status honesto. Nunca lança.
  */
@@ -309,8 +361,33 @@ export async function synthesizeSegment(
   if (!text || !text.trim()) {
     return { ...entry, status: 'skipped', error: 'EMPTY_TEXT' };
   }
-  if (!io.apiKey) return { ...entry, error: 'TTS_NOT_CONFIGURED' };
+  const useGoogle =
+    (io.provider === 'google' || (!io.provider && Boolean(io.geminiApiKey) && !io.apiKey)) &&
+    Boolean(io.geminiApiKey);
+  if (!useGoogle && !io.apiKey) return { ...entry, error: 'TTS_NOT_CONFIGURED' };
   try {
+    if (useGoogle && io.geminiApiKey) {
+      const gRes = await synthesizeGoogleTts({
+        fetchImpl: io.fetchImpl,
+        apiKey: io.geminiApiKey,
+        text,
+        lang: io.lang,
+        voiceName: io.voiceName,
+        model: io.googleTtsModel,
+        deadlineMs: io.deadlineMs,
+        now: io.now,
+        sleep: io.sleep,
+      });
+      if (gRes.ok) {
+        io.log?.(`[tts] segment ${ordinal} synthesized via Google ${gRes.model} (voice=${gRes.voiceName})`);
+        return await finalizeAudioBytes(io, args, gRes.bytes, gRes.contentType, entry);
+      }
+      if (io.ttsFallback === 'none' || !io.apiKey) {
+        return { ...entry, error: capError(gRes.error) };
+      }
+      io.log?.(`[tts] segment ${ordinal} google tts failed (${gRes.error}) — falling back to kie`);
+    }
+
     const body = buildTtsRequestBody({
       texts: [{ id: `seg-${frameNumber}`, text }],
       lang: io.lang,
@@ -361,44 +438,7 @@ export async function synthesizeSegment(
 
     const downloaded = await downloadTtsResult(io, record.resultUrls[0]);
     if (downloaded.ok === false) return { ...entry, error: downloaded.error };
-
-    const ext = detectAudioExtFromBytes(downloaded.bytes);
-    if (!ext) return { ...entry, error: 'UNKNOWN_AUDIO_CONTAINER' };
-
-    // E07: a voz medida pode exceder a janela APENAS por silêncio final do
-    // provider (caso real: 3,24 s para 3,0 s com fala até 2,86 s). Corta-se a
-    // cauda silenciosa até à janela — nunca fala — e a medida é refeita sobre
-    // os bytes efetivamente escritos. Sem janela/medida completa, nada muda e
-    // o gate de fit continua a recusar como antes.
-    let bytes = downloaded.bytes;
-    let measured = measureAudioDuration(bytes, ext);
-    let tailTrim: VoiceFileEntry['tail_trim'];
-    const winStart = typeof args.windowStart === 'number' ? args.windowStart : undefined;
-    const winEnd = typeof args.windowEnd === 'number' ? args.windowEnd : undefined;
-    if (ext === 'wav' && winStart !== undefined && winEnd !== undefined && winEnd > winStart
-      && measured.decodeComplete === true && typeof measured.sampleCount === 'number'
-      && typeof measured.sampleRate === 'number') {
-      const maxSamples = Math.floor((winEnd - winStart) * measured.sampleRate);
-      if (measured.sampleCount > maxSamples) {
-        const fit = fitWavTailToWindow(bytes, { maxSamples });
-        if (fit.applied) {
-          bytes = fit.bytes;
-          measured = measureAudioDuration(bytes, 'wav');
-        }
-        tailTrim = {
-          applied: fit.applied, reason: fit.reason,
-          original_sample_count: fit.originalSampleCount, kept_sample_count: fit.keptSampleCount,
-          speech_end_sample: fit.speechEndSample, trimmed_ms: fit.trimmedMs, max_samples: maxSamples,
-        };
-        io.log?.(`[tts] segment ${ordinal} tail-fit ${fit.reason} ${fit.originalSampleCount}→${fit.keptSampleCount} samples (max ${maxSamples})`);
-      }
-    }
-
-    const path = `${io.basePathFor(ordinal, frameNumber)}.${ext}`;
-    await io.writeBinary(path, bytes, downloaded.contentType || defaultMimeForExt(ext));
-    io.log?.(`[tts] segment ${ordinal} (frame ${frameNumber}) → ${path} (${bytes.length}B)`);
-    io.log?.(`[tts] segment ${ordinal} measured ${measured.durationSec ?? "?"}s (${measured.source})`);
-    return { ...entry, status: 'ok', path, duration_est_sec: estimateSpeechSeconds(text), measured_duration_sec: measured.durationSec, duration_source: measured.source, measured_sample_count: measured.sampleCount ?? null, measured_sample_rate: measured.sampleRate ?? null, decode_complete: measured.decodeComplete === true, ...(tailTrim ? { tail_trim: tailTrim } : {}), ...(winStart !== undefined ? { window_start: winStart } : {}), ...(winEnd !== undefined ? { window_end: winEnd } : {}) };
+    return await finalizeAudioBytes(io, args, downloaded.bytes, downloaded.contentType, entry);
   } catch (err) {
     return { ...entry, error: capError((err as Error)?.message ?? err) };
   }

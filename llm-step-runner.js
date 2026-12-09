@@ -237,6 +237,10 @@ export async function runLlmStepJob(args) {
       }
       const audioEnv = {
         kieApiKey: typeof a.kie_api_key === 'string' ? a.kie_api_key : '',
+        geminiApiKey: typeof a.gemini_api_key === 'string' ? a.gemini_api_key : '',
+        ttsProvider: typeof a.tts_provider === 'string' && a.tts_provider ? a.tts_provider : 'google',
+        googleTtsModel: typeof a.google_tts_model === 'string' && a.google_tts_model ? a.google_tts_model : 'gemini-3.8-flash-tts',
+        ttsFallback: typeof a.tts_fallback === 'string' && a.tts_fallback ? a.tts_fallback : 'kie',
         musicModel: typeof a.music_model === 'string' ? a.music_model : '',
         musicSunoModel: typeof a.music_suno_model === 'string' ? a.music_suno_model : '',
         ttsLangDefault: typeof a.tts_lang_default === 'string' && a.tts_lang_default ? a.tts_lang_default : 'pt',

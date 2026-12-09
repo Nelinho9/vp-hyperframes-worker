@@ -110,14 +110,111 @@ export function hasVideoLlmFallback(group: Group): boolean {
   try { return !!resolveApiKey(llmCapability(base).kind); } catch { return false; }
 }
 
+async function callKieResponsesEndpoint(
+  fetcher: typeof fetch,
+  responsesUrl: string,
+  init: RequestInit | undefined,
+  body: Json,
+  apiKey: string | undefined,
+  budget: number,
+  logLabel: string,
+): Promise<Response> {
+  const wire = toKieResponses(body);
+  const requestStarted = Date.now();
+  const tracedFetch: typeof fetch = async (url, request) => {
+    const response = await fetcher(url, request);
+    console.info(`[video-llm] ${logLabel} headers`, { model: wire.model, status: response.status, elapsed_ms: Date.now() - requestStarted });
+    return response;
+  };
+  let requestInit: RequestInit = { ...init, body: JSON.stringify({ ...wire, stream: true }) };
+  if (apiKey) {
+    const baseHeaders = new Headers(init?.headers);
+    baseHeaders.set('Content-Type', 'application/json');
+    baseHeaders.set('Authorization', `Bearer ${apiKey}`);
+    requestInit = { ...requestInit, headers: baseHeaders };
+  }
+  const res = await fetchBuffered(
+    tracedFetch,
+    responsesUrl,
+    requestInit,
+    Math.max(1, budget),
+    8 * 1024 * 1024,
+    65536,
+  );
+  if (!res.ok) throw new ProviderFailure(res.status);
+  const data = res.headers.get('content-type')?.includes('text/event-stream')
+    ? completedKieResponse(await res.text())
+    : await res.json().catch(() => { throw new ProviderFailure(502); });
+  const adapted = fromKieResponses(data);
+  console.info(`[video-llm] ${logLabel} completed`, {
+    model: wire.model,
+    elapsed_ms: Date.now() - requestStarted,
+    input_tokens: adapted.usage.prompt_tokens,
+    output_tokens: adapted.usage.completion_tokens,
+  });
+  return jsonResponse(adapted);
+}
+
+const RETRIABLE_FALLBACK_STATUSES = new Set([401, 402, 403, 404, 408, 429, 500, 502, 503, 504]);
+
 /** Opt-out for a caller (the quality gates) that owns its own fallback policy. */
 export function createVideoLlmFetch(fetcher: typeof fetch = fetch, group: Group | false = 'LLM', timeoutMs?: number): typeof fetch {
   fetcher = createRespanFetch(fetcher, { name: `video.${group || 'VISION'}` });
   return (async (url: RequestInfo | URL, init?: RequestInit) => {
     const address = String(url);
-    if (!address.endsWith('/chat/completions') || llmCapability(address).kind !== 'kie') return fetcher(url, init);
+    if (!address.endsWith('/chat/completions')) return fetcher(url, init);
+    const primaryKind = llmCapability(address).kind;
+
+    if (primaryKind === 'gemini') {
+      const canFallback = group !== false && hasVideoLlmFallback(group);
+      if (!canFallback) return fetcher(url, init);
+      const fallbackUrl = env(`${group}_FALLBACK_API_URL`).replace(/\/+$/, '');
+      const fallbackCap = llmCapability(fallbackUrl);
+      if (fallbackCap.kind !== 'kie') return fetcher(url, init);
+
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      const started = Date.now();
+      const total = timeoutMs && timeoutMs > 0
+        ? timeoutMs
+        : Number(env(group === 'VISION' ? 'VISION_TIMEOUT_MS' : 'CHAT_LLM_TIMEOUT_MS')) || (group === 'VISION' ? 60_000 : 100_000);
+      const primaryBudget = Math.max(1000, total - Math.min(30_000, total * 0.2));
+
+      let primaryStatus: number | 'transport' = 'transport';
+      try {
+        const res = await fetchBuffered(fetcher, address, init ?? {}, primaryBudget, 8 * 1024 * 1024);
+        if (res.ok) return res;
+        primaryStatus = res.status;
+        if (!RETRIABLE_FALLBACK_STATUSES.has(res.status)) {
+          return jsonResponse({ error: { message: `Gemini provider failed (${res.status}); response body redacted` } }, res.status);
+        }
+      } catch (err) {
+        if (init?.signal?.aborted) throw err;
+        primaryStatus = 'transport';
+      }
+
+      const remaining = total - (Date.now() - started);
+      if (remaining <= 0) throw new Error('TRANSPORT_DEADLINE_EXCEEDED');
+      const fallbackModel = env(`${group}_FALLBACK_MODEL`);
+      const fallbackEffort = env(`${group}_FALLBACK_REASONING_EFFORT`) || 'high';
+      console.warn(`[video-llm] ${group} primary gemini failed status=${primaryStatus}; trying kie model=${fallbackModel}`);
+      try {
+        return await callKieResponsesEndpoint(
+          fetcher,
+          `${fallbackUrl}/responses`,
+          init,
+          { ...body, model: fallbackModel, reasoning: { effort: fallbackEffort } },
+          resolveApiKey('kie'),
+          remaining,
+          'kie-fallback',
+        );
+      } catch (fbErr) {
+        const fbStatus = fbErr instanceof ProviderFailure ? fbErr.status : 502;
+        return jsonResponse({ error: { message: `Gemini primary failed (${primaryStatus}); Kie fallback failed (${fbStatus}); bodies redacted` } }, fbStatus);
+      }
+    }
+
+    if (primaryKind !== 'kie') return fetcher(url, init);
     const body = JSON.parse(String(init?.body ?? '{}'));
-    const wire = toKieResponses(body);
     const started = Date.now();
     // Reserve time for fallback under the original caller deadline. No new
     // deadline is granted by retry; outer fetchBuffered / signals remain active.
@@ -125,30 +222,22 @@ export function createVideoLlmFetch(fetcher: typeof fetch = fetch, group: Group 
     const canFallback = group !== false && hasVideoLlmFallback(group);
     const imageInput = (body.messages ?? []).some((m: Json) => Array.isArray(m.content) && m.content.some((p: Json) => p.type === 'image_url'));
     const imageFailure = (error: unknown) => error instanceof ProviderFailure && [400, 413, 415, 422, 500, 502].includes(error.status);
-    const primaryRequest = async (payload: Json, budget: number) => {
-      const requestStarted = Date.now();
-      const tracedFetch: typeof fetch = async (url, request) => {
-        const response = await fetcher(url, request);
-        console.info('[video-llm] kie headers', { model: payload.model, status: response.status, elapsed_ms: Date.now() - requestStarted });
-        return response;
-      };
-      const res = await fetchBuffered(tracedFetch, address.replace(/\/chat\/completions$/, '/responses'),
-        { ...init, body: JSON.stringify({ ...payload, stream: true }) }, Math.max(1, budget), 8 * 1024 * 1024, 65536);
-      if (!res.ok) throw new ProviderFailure(res.status);
-      const data = res.headers.get('content-type')?.includes('text/event-stream')
-        ? completedKieResponse(await res.text())
-        : await res.json().catch(() => { throw new ProviderFailure(502); });
-      const adapted = fromKieResponses(data);
-      console.info('[video-llm] kie completed', { model: payload.model, elapsed_ms: Date.now() - requestStarted,
-        input_tokens: adapted.usage.prompt_tokens, output_tokens: adapted.usage.completion_tokens });
-      return jsonResponse(adapted);
-    };
+    const primaryRequest = async (payload: Json, budget: number) =>
+      await callKieResponsesEndpoint(
+        fetcher,
+        address.replace(/\/chat\/completions$/, '/responses'),
+        init,
+        payload,
+        undefined,
+        budget,
+        'kie',
+      );
     let failure: unknown;
     try {
-      return await primaryRequest(wire, canFallback ? Math.max(1000, total - Math.min(30_000, total * 0.2)) : total);
+      return await primaryRequest(body, canFallback ? Math.max(1000, total - Math.min(30_000, total * 0.2)) : total);
     } catch (error) {
       if (init?.signal?.aborted) throw error;
-      if (error instanceof ProviderFailure && ![401, 402, 403, 404, 408, 429, 500, 502, 503, 504].includes(error.status)
+      if (error instanceof ProviderFailure && !RETRIABLE_FALLBACK_STATUSES.has(error.status)
         && !(group === 'LLM' && imageInput && imageFailure(error))) {
         return jsonResponse({ error: { message: error.message } }, error.status);
       }
@@ -167,7 +256,7 @@ export function createVideoLlmFetch(fetcher: typeof fetch = fetch, group: Group 
       })) };
       console.warn(`[video-llm] kie primary status=${(failure as ProviderFailure).status}; retrying optional vision text-only on kie`);
       try {
-        return await primaryRequest(toKieResponses(fallbackInput), canFallback ? remaining - Math.min(30_000, remaining * 0.2) : remaining);
+        return await primaryRequest(fallbackInput, canFallback ? remaining - Math.min(30_000, remaining * 0.2) : remaining);
       } catch (error) {
         if (init?.signal?.aborted) throw error;
         failure = error;

@@ -222,6 +222,10 @@ describe('runLlmStepJob — guardas e falhas honestas', () => {
 describe('runLlmStepJob — áudio (pipeline vendado, env JIT)', () => {
   const AUDIO_ENV_BLOCK = {
     kie_api_key: 'kie-key-123',
+    gemini_api_key: 'gem-key-123',
+    tts_provider: 'google',
+    google_tts_model: 'gemini-3.8-flash-tts',
+    tts_fallback: 'kie',
     music_model: 'suno/v4',
     music_suno_model: 'v4',
     tts_lang_default: 'pt',
@@ -253,7 +257,9 @@ describe('runLlmStepJob — áudio (pipeline vendado, env JIT)', () => {
     const [deps, projectId, env] = audioPipelineImpl.mock.calls[0];
     expect(projectId).toBe(PROJECT_ID);
     expect(env).toMatchObject({
-      kieApiKey: 'kie-key-123', musicModel: 'suno/v4', ttsLangDefault: 'pt',
+      kieApiKey: 'kie-key-123', geminiApiKey: 'gem-key-123', ttsProvider: 'google',
+      googleTtsModel: 'gemini-3.8-flash-tts', ttsFallback: 'kie',
+      musicModel: 'suno/v4', ttsLangDefault: 'pt',
       ttsBudgetMs: 90_000, asrMode: 'auto', asrProvider: 'kie', asrBudgetMs: 200_000,
     });
     expect(typeof deps.storage.readBinary).toBe('function');

@@ -51,6 +51,10 @@ import {
 /** Env do pipeline (antes leituras diretas de Deno.env no index). */
 export interface AudioPipelineEnv {
   kieApiKey: string;
+  geminiApiKey?: string;
+  ttsProvider?: string;
+  googleTtsModel?: string;
+  ttsFallback?: string;
   musicModel: string;
   musicSunoModel: string;
   ttsLangDefault: string;
@@ -93,9 +97,15 @@ export function resolveAsrFromEnv(env: AudioPipelineEnv, log: (msg: string) => v
 }
 
 export function makeTtsIo(storage: StorageAdapter, projectId: string, settings: ProjectAudioSettings, env: AudioPipelineEnv, remainingMs = DEFAULT_TTS_BUDGET_MS): TtsIo {
+  const provider: 'google' | 'kie' =
+    env.ttsProvider === 'kie' ? 'kie' : env.geminiApiKey ? 'google' : 'kie';
   return {
     fetchImpl: fetch,
     apiKey: env.kieApiKey,
+    provider,
+    ...(env.geminiApiKey ? { geminiApiKey: env.geminiApiKey } : {}),
+    ...(env.googleTtsModel ? { googleTtsModel: env.googleTtsModel } : {}),
+    ttsFallback: env.ttsFallback === 'none' ? 'none' : 'kie',
     lang: settings.lang,
     voiceName: settings.voiceName,
     writeBinary: (path, bytes, contentType) => storage.writeBinary!(path, bytes, contentType),
