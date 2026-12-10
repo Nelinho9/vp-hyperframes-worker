@@ -12,20 +12,22 @@
  *   design     → hyperframes-creative
  *   storyboard → hyperframes-creative (story-spine) + animation blueprints
  *   audio      → media-use
- *   visual     → hyperframes-animation
- *   build      → hyperframes-core + hyperframes-animation
+ *   visual     → hyperframes-animation + hyperframes-three
+ *   build      → hyperframes-core + hyperframes-animation + hyperframes-three
  *
  * Only the sections relevant to each step are injected (cost/latency guard).
  */
 import { HYPERFRAMES_ANIMATION_SKILL } from './hyperframesAnimation.ts';
 import { HYPERFRAMES_CORE_SKILL } from './hyperframesCore.ts';
 import { HYPERFRAMES_CREATIVE_SKILL } from './hyperframesCreative.ts';
+import { HYPERFRAMES_THREE_SKILL } from './hyperframesThree.ts';
 import { MEDIA_USE_SKILL } from './mediaUse.ts';
 
 export {
   HYPERFRAMES_ANIMATION_SKILL,
   HYPERFRAMES_CORE_SKILL,
   HYPERFRAMES_CREATIVE_SKILL,
+  HYPERFRAMES_THREE_SKILL,
   MEDIA_USE_SKILL,
 };
 
@@ -36,8 +38,8 @@ const SKILLS_BY_STEP: Record<SkillStep, string[]> = {
   design: [HYPERFRAMES_CREATIVE_SKILL],
   storyboard: [HYPERFRAMES_CREATIVE_SKILL, HYPERFRAMES_ANIMATION_SKILL],
   audio: [MEDIA_USE_SKILL],
-  visual: [HYPERFRAMES_ANIMATION_SKILL],
-  build: [HYPERFRAMES_CORE_SKILL, HYPERFRAMES_ANIMATION_SKILL],
+  visual: [HYPERFRAMES_ANIMATION_SKILL, HYPERFRAMES_THREE_SKILL],
+  build: [HYPERFRAMES_CORE_SKILL, HYPERFRAMES_ANIMATION_SKILL, HYPERFRAMES_THREE_SKILL],
 };
 
 /**

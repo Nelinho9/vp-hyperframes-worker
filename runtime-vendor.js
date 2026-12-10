@@ -13,6 +13,13 @@ const THREE_SCRIPT_RE = /(?:^|[\/@])three(?:@|[.\/-]|$)/i;
 const GOOGLE_FONTS_RE = /https?:\/\/fonts\.(?:googleapis|gstatic)\.com(?:[\/"'\s>]|$)/i;
 export const VENDORED_GSAP_ASSET_PATH = "assets/__vp_gsap.min.js";
 
+// Previously injected vendored runtime tags (`data-vp-vendored="gsap|three"`).
+// Matched without trusting the src payload so a re-sanitize strips its own
+// output instead of stacking duplicate data-URI copies (I2 idempotency). The
+// trailing line break belongs to the injected block, so it is consumed too —
+// repeated passes then converge byte-exactly.
+const VENDORED_SCRIPT_TAG_RE = /<script\b[^>]*\bdata-vp-vendored\s*=\s*["']?(?:gsap|three)["']?[^>]*>[\s\S]*?<\/script\s*>\r?\n?/gi;
+
 function resolvePackageFile(specifier) {
   try {
     return require.resolve(specifier);
@@ -192,7 +199,19 @@ export function sanitizeCompositionForOffline(html, {
 } = {}) {
   if (typeof html !== "string") return html;
 
-  let sanitized = html
+  // Video Motion & three.js (Task 6 final review, I2): the sanitizer is
+  // re-entrant — the stored canonical HTML is post-sanitize and carries its
+  // own vendored tags, so a re-stage would re-inject ON TOP of them (1→2→3
+  // data-URI copies per pass). Strip any previously injected vendored tag
+  // FIRST so successive passes converge byte-exactly.
+  const withoutVendored = html.replace(VENDORED_SCRIPT_TAG_RE, "");
+
+  // I2: three.js is a ~893KB data-URI — inject it only when the composition
+  // actually uses 3D (a THREE. reference, the three CDN/vendored script, or a
+  // catalog data-three-* attribute), exactly like gsap is universal.
+  const usesThree = /\bTHREE\.|three\.min\.js|data-three-/.test(withoutVendored);
+
+  let sanitized = withoutVendored
     .replace(/<script\b[^>]*\bsrc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)[^>]*>[\s\S]*?<\/script\s*>/gi, (tag) => (
       isRuntimeScript(tag) ? "" : tag
     ))
@@ -217,10 +236,13 @@ export function sanitizeCompositionForOffline(html, {
   // never inline (the UMD bundle's own Math.random trips lint's
   // non_deterministic_code rule) and never a payload asset (`__vp_*` names are
   // rejected by job-contract.js). Loads after GSAP so 3D scenes can be tweened.
-  const resolvedThreeUri = markThreeDataUri(threeDataUri
-    || (threeRuntime ? `data:text/javascript;base64,${Buffer.from(String(threeRuntime), "utf8").toString("base64")}` : ""));
-  if (resolvedThreeUri) {
-    localScripts.push(`<script data-vp-vendored="three" src="${resolvedThreeUri}"></script>`);
+  // Gated on actual 3D usage (I2): non-3D compositions stay ~893KB lighter.
+  if (usesThree) {
+    const resolvedThreeUri = markThreeDataUri(threeDataUri
+      || (threeRuntime ? `data:text/javascript;base64,${Buffer.from(String(threeRuntime), "utf8").toString("base64")}` : ""));
+    if (resolvedThreeUri) {
+      localScripts.push(`<script data-vp-vendored="three" src="${resolvedThreeUri}"></script>`);
+    }
   }
   if (localScripts.length === 0) return sanitized;
 

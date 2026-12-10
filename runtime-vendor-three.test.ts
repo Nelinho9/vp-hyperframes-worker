@@ -21,6 +21,63 @@ describe('three.js vendoring', () => {
   });
 });
 
+// Video Motion & three.js (Task 6 final review, I2): the sanitizer is
+// re-entrant (the stored canonical HTML is post-sanitize) and three.js is a
+// ~893KB data-URI. Two invariants: repeated passes must converge (no stacked
+// copies) and non-3D compositions must never carry the bundle.
+describe('three.js vendoring — idempotency + usage gating (I2)', () => {
+  const THREE_HTML = `<!doctype html><html><head>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+</head><body>
+<div id="root" data-composition-id="main" data-duration="10" data-width="1080" data-height="1920">
+  <div id="scene-1" class="clip" data-start="0" data-duration="10" data-track-index="0">
+    <canvas id="scene-1-three-1" width="1080" height="1920" data-three-preset="particleField"></canvas>
+  </div>
+</div></body></html>`;
+  const PLAIN_HTML = `<!doctype html><html><head><title>t</title></head><body>
+<div id="root" data-composition-id="main" data-duration="5" data-width="1080" data-height="1920">
+  <div id="scene-1" class="clip" data-start="0" data-duration="5" data-track-index="0"><h1 id="scene-1-text-1">Hi</h1></div>
+</div></body></html>`;
+
+  function tagCount(html: string, kind: 'gsap' | 'three'): number {
+    return html.match(new RegExp(`<script\\b[^>]*data-vp-vendored="${kind}"`, 'g'))?.length ?? 0;
+  }
+
+  it('passes sucessivas NÃO duplicam as tags data-vp-vendored (gsap/three)', () => {
+    const opts = { gsapRuntime: '/*gsap*/', threeRuntime: '/*three*/' };
+    const once = sanitizeCompositionForOffline(THREE_HTML, opts);
+    expect(tagCount(once, 'gsap')).toBe(1);
+    expect(tagCount(once, 'three')).toBe(1);
+    const twice = sanitizeCompositionForOffline(once, opts);
+    const thrice = sanitizeCompositionForOffline(twice, opts);
+    for (const out of [twice, thrice]) {
+      expect(tagCount(out, 'gsap')).toBe(1);
+      expect(tagCount(out, 'three')).toBe(1);
+    }
+    // Re-sanitize converges byte-exactly (idempotent re-stage).
+    expect(thrice).toBe(twice);
+    expect(twice).toBe(once);
+    // O payload vendored continua o do bundle (não duplicado/combinado).
+    expect((thrice.match(/name=three\.min\.js/g) ?? []).length).toBe(1);
+  });
+
+  it('composição NÃO-3D não recebe a tag three (poupa ~893KB)', () => {
+    const out = sanitizeCompositionForOffline(PLAIN_HTML, { gsapRuntime: '/*gsap*/', threeRuntime: '/*three*/' });
+    expect(out).toContain('data-vp-vendored="gsap"');
+    expect(out).not.toContain('data-vp-vendored="three"');
+    expect(out).not.toContain('name=three.min.js');
+  });
+
+  it('composição 3D (data-three-preset) recebe a tag three', () => {
+    const out = sanitizeCompositionForOffline(THREE_HTML, { gsapRuntime: '/*gsap*/', threeRuntime: '/*three*/' });
+    expect(tagCount(out, 'three')).toBe(1);
+    expect(out.indexOf('data-vp-vendored="gsap"')).toBeLessThan(out.indexOf('data-vp-vendored="three"'));
+    // Freeform THREE. usage also gates the injection (no data-three-* needed).
+    const freeform = PLAIN_HTML.replace('</body>', '<script>var s = new THREE.Scene();</script></body>');
+    expect(sanitizeCompositionForOffline(freeform, { threeRuntime: '/*three*/' })).toContain('data-vp-vendored="three"');
+  });
+});
+
 // Task 2 (Video Motion & three.js): render-path wiring. The unit tests above
 // prove sanitizeCompositionForOffline CAN inject three; these prove the worker
 // actually passes the vendored bundle through the real staging path

@@ -11,7 +11,7 @@
  *    instead of a truncated opaque message.
  */
 import { describe, it, expect } from "vitest";
-import { sanitizeCompositionTweens, sanitizeTimelineRegistry, extractLintFindings } from "./composition-sanitizer.js";
+import { sanitizeCompositionTweens, sanitizeTimelineRegistry, extractLintFindings, materializeThreeBlock } from "./composition-sanitizer.js";
 
 describe("sanitizeCompositionTweens", () => {
   it("rewrites left/top tween vars to x/y and reports the repairs", () => {
@@ -165,5 +165,59 @@ describe("extractLintFindings", () => {
     });
     expect(extractLintFindings(err)).toBeNull();
     expect(extractLintFindings(new Error("no streams"))).toBeNull();
+  });
+});
+
+// Video Motion & three.js (Task 6, Important 2) — build-time materialization on
+// the staging path (server.js stageJob calls this right after sanitize). Proves
+// LLM-authored data-three-* HTML gets the block WITHOUT any patch batch.
+describe("materializeThreeBlock (Task 6 build-time staging materialization)", () => {
+  // Sanitized-style staged document: vendored three/gsap data-URI srcs in <head>
+  // (as sanitizeCompositionForOffline injects), a data-three canvas in the body.
+  const STAGED = `<!doctype html>
+<html><head><title>t</title>
+<script data-vp-vendored="gsap" src="data:text/javascript;name=gsap.min.js;base64,AAAA"></script>
+<script data-vp-vendored="three" src="data:text/javascript;name=three.min.js;base64,BBBB"></script>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-duration="12" data-width="1080" data-height="1920">
+  <canvas id="gl-canvas" class="clip" data-start="0" data-duration="12" data-track-index="0"
+          width="1080" height="1920" data-three-preset="particleField" data-three-count="900"></canvas>
+</div>
+</body></html>`;
+
+  it("build-time HTML com data-three-* ganha o bloco materializado (sem patch batch)", () => {
+    const out = materializeThreeBlock(STAGED);
+    expect(out.match(/id="__vp-three-materialized__"/g)?.length).toBe(1);
+    expect(out).toContain("__vpApplyThree()");
+    expect(out.indexOf("__vp-three-materialized__")).toBeLessThan(out.search(/<\/body>/i));
+    // Os bytes sanitizados (data-URI vendored) NÃO são re-serializados/perdidos.
+    expect(out).toContain('data-vp-vendored="three"');
+    expect(out).toContain("name=three.min.js;base64,BBBB");
+    // O atributo authored permanece intacto.
+    expect(out).toContain('data-three-preset="particleField"');
+  });
+
+  it("HTML sem 3D é devolvido byte-exato (no-op)", () => {
+    const plain = `<!doctype html><html><head></head><body><div id="root" data-composition-id="main"><h1 id="t">x</h1></div></body></html>`;
+    expect(materializeThreeBlock(plain)).toBe(plain);
+  });
+
+  it("re-aplicação converge byte-exato (idempotente)", () => {
+    const once = materializeThreeBlock(STAGED);
+    expect(materializeThreeBlock(once)).toBe(once);
+  });
+
+  it("preset inválido → sem bloco; bloco stale é removido quando não há data-three", () => {
+    const invalid = STAGED.replace('data-three-preset="particleField"', 'data-three-preset="nope"');
+    expect(materializeThreeBlock(invalid)).not.toContain("__vp-three-materialized__");
+    const withBlock = materializeThreeBlock(STAGED);
+    const stripped = withBlock.replace(/<canvas[^>]*data-three-preset="particleField"[^>]*><\/canvas>/, "");
+    expect(materializeThreeBlock(stripped)).not.toContain("__vp-three-materialized__");
+  });
+
+  it("entrada não-string é devolvida tal qual", () => {
+    expect(materializeThreeBlock(null as unknown as string)).toBeNull();
+    expect(materializeThreeBlock(undefined as unknown as string)).toBeUndefined();
   });
 });

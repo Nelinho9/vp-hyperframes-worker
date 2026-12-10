@@ -44,6 +44,8 @@
  *      build retry loop with bundled substitutes
  *  12. missing_gsap_script / missing_hyperframes_script — runtime script
  *      references absent — error
+ *  12b. missing_three_script — THREE. used without the three.js script tag
+ *      (CLI cli.js:84534 parity, gated on usage; Video Motion Fase 2b) — error
  *
  * V5_28 (incidente 422 `7f37f5b5`, `dispatch failed: worker answered 422`) —
  * hotlinked brand icons as scene media:
@@ -1588,6 +1590,25 @@ export function edgeLintHtml(
         'Missing HyperFrames runtime script tag: <script src="https://cdn.jsdelivr.net/npm/@heygen/hyperframes@0.7.109/dist/hyperframes.min.js"></script>.',
     });
   }
+  // Rule 12b (Video Motion Fase 2b): three.js parity with the CLI's
+  // missing_three_script (cli.js:84534). Gated on THREE. usage — compositions
+  // without 3D never flag. The worker vendors the script offline (CDN →
+  // data-URI), but its absence means the LLM dropped the runtime tag.
+  if (/\bTHREE\./.test(source) && !/<script\b[^>]*src="[^"]*three[^"]*"/i.test(source)) {
+    findings.push({
+      code: 'missing_three_script',
+      severity: 'error',
+      message:
+        'Missing three.js runtime script tag: <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>. The 3D scene will not render without it.',
+    });
+  }
+
+  // Rule 12c (Video Motion Task 8): three.js determinism. Composition-local
+  // three.js code MUST be a pure function of virtual time t, driven by the
+  // GSAP proxy-tween. A free rAF/setAnimationLoop loop or Math.random/Date.now
+  // breaks seek-safety (frames stop being reproducible from t). Gated on
+  // three.js usage so GSAP-only compositions never flag.
+  findings.push(...checkThreeDeterminism(source));
 
   // Rule 13/14 (V4-04B): storyboard duration gate + data-end consistency.
   const clipTimings = parseClipTimings(source);
@@ -1659,6 +1680,74 @@ function checkTypographyScale(source: string): EdgeLintFinding[] {
         if (findings.length >= 3) break;
       }
     }
+  }
+  return findings;
+}
+
+/**
+ * Rule 12c (Video Motion Task 8): three.js determinism.
+ *
+ * Gated on three.js usage — either a `THREE.` reference or the vendored
+ * three script tag. Composition-local three.js code MUST be a pure function of
+ * virtual time t, driven by ONE paused GSAP proxy-tween (`onUpdate` →
+ * `renderAt(t)` → `renderer.render`). A free render loop
+ * (`requestAnimationFrame` / `renderer.setAnimationLoop`) or wall-clock /
+ * non-deterministic sources (`Math.random()` / `Date.now()`) make frames
+ * unreproducible when the engine seeks — reject them (severity error).
+ *
+ * Strings and comments are stripped from the inline scripts before scanning so
+ * prose/URLs never false-positive, and the sanctioned proxy-tween has none of
+ * these constructs, so it stays silent.
+ */
+function checkThreeDeterminism(source: string): EdgeLintFinding[] {
+  const findings: EdgeLintFinding[] = [];
+  const hasThreeScript = /<script\b[^>]*src="[^"]*three[^"]*"/i.test(source);
+  const usesThree = /\bTHREE\./.test(source) || hasThreeScript;
+  if (!usesThree) return findings;
+
+  // Only composition-local inline scripts; drop comments + string literals so
+  // the scan never trips on prose that merely mentions the forbidden calls.
+  const code = inlineScripts(source)
+    .map((script) => stripJsComments(stripJsStrings(script)))
+    .join('\n');
+
+  const checks: Array<{ re: RegExp; label: string; hint: string }> = [
+    {
+      re: /\brequestAnimationFrame\s*\(/,
+      label: 'requestAnimationFrame',
+      hint: 'the engine seeks the paused timeline; never drive renders from a free rAF loop',
+    },
+    {
+      re: /\bsetAnimationLoop\s*\(/,
+      label: 'renderer.setAnimationLoop',
+      hint: 'a free animation loop is not seek-safe — call renderer.render inside the proxy-tween onUpdate instead',
+    },
+    {
+      re: /\bsetInterval\s*\(/,
+      label: 'setInterval',
+      hint: 'a timer-driven render loop is not seek-safe — call renderer.render inside the proxy-tween onUpdate instead',
+    },
+    {
+      re: /\bMath\s*\.\s*random\s*\(/,
+      label: 'Math.random()',
+      hint: 'use an index-derived integer hash (Math.imul mixing) so every frame is reproducible from t',
+    },
+    {
+      re: /\bDate\s*\.\s*now\s*\(/,
+      label: 'Date.now()',
+      hint: 'derive every value from the virtual time t, never from wall-clock time',
+    },
+  ];
+
+  for (const check of checks) {
+    if (!check.re.test(code)) continue;
+    findings.push({
+      code: 'three_non_deterministic',
+      severity: 'error',
+      message:
+        `three.js composition uses ${check.label}, which breaks seek-safety — ${check.hint}. `
+        + 'Drive rendering with ONE paused GSAP proxy-tween on window.__timelines["main"] (onUpdate → renderAt(t) → renderer.render).',
+    });
   }
   return findings;
 }

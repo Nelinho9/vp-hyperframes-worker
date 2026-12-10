@@ -209,6 +209,10 @@ import { AUDIO_APPLY_SOURCE } from "./audio-presets.js";
 import { ANIM_APPLY_SOURCE } from "./anim-presets.js";
 import { KEYFRAME_APPLY_SOURCE } from "./keyframes-presets.js";
 import { CHART_APPLY_SOURCE } from "./chart-presets.js";
+// Task 7 (Video Motion & three.js, Fase 2e): fonte aplicadora three partilhada
+// com o bloco persistido (three-presets.js). O preview materializa + dirige a
+// cena 3D pela timeline seeked (proxy-tween no-clobber), espelhando ANIM.
+import { THREE_APPLY_SOURCE } from "./three-presets.js";
 
 /**
  * The inline helper script body (browser-only, ES5-compatible, no imports).
@@ -379,9 +383,42 @@ export const PREVIEW_HELPER_SCRIPT = `(function () {
     } catch (eFont) { /* best-effort */ }
   }
 
+  // ── Task 7 (Video Motion 2e): cena 3D passiva/baked ──────────────────────
+  // Um <canvas> com qualquer atributo data-three-* é uma cena 3D gerada pelo
+  // LLM (Q3, LLM-only). Deteção attribute-based (espelho de
+  // resolveElementTypeFromHtml da app e inferTypeV2 do registry). Nunca entra
+  // em contenteditable nem expõe props editáveis.
+  function isThreeSceneEl(el) {
+    if (!el || String(el.tagName || '').toUpperCase() !== 'CANVAS') return false;
+    if (typeof el.getAttribute === 'function' && el.getAttribute('data-three-preset') !== null) return true;
+    var attrs = el.attributes;
+    if (attrs && typeof attrs.length === 'number') {
+      for (var ai = 0; ai < attrs.length; ai++) {
+        var nm = attrs[ai] && attrs[ai].name;
+        if (nm && /^data-three-/.test(nm)) return true;
+      }
+    }
+    return false;
+  }
+
   function readAuthoredAttrs(el) {
     var out = { props: {}, anim: {}, audio: null, keyframes: null, src: null, timing: null, capabilities: {} };
     try {
+      // Task 7: cena 3D é passiva — tipo '3d', sem props editáveis, sem
+      // geometria/texto/CSS. Só timing (janela da cena) como metadado de leitura.
+      if (isThreeSceneEl(el)) {
+        out.type = '3d';
+        out.capabilities = { editableAsText: false, supportsTrim: false, supportsSpeed: false, supportsDucking: false };
+        try {
+          var host3 = el.closest ? el.closest('[data-start]') : null;
+          if (host3) {
+            var s3 = parseFloat(host3.getAttribute('data-start'));
+            var d3 = parseFloat(host3.getAttribute('data-duration'));
+            out.timing = { start: (isFinite(s3) && s3 >= 0) ? s3 : null, duration: (isFinite(d3) && d3 > 0) ? d3 : null };
+          }
+        } catch (eT3) { /* sem timing — unknown no pai */ }
+        return out;
+      }
       // E06: honor the explicit composition type first (catalog group roots
       // must never be treated as text or enter contenteditable).
       var explicitType = typeof el.getAttribute === 'function' ? el.getAttribute('data-element-type') : null;
@@ -538,6 +575,9 @@ export const PREVIEW_HELPER_SCRIPT = `(function () {
     if (authored.src) msg.src = authored.src;
     if (authored.timing) msg.timing = authored.timing;
     msg.capabilities = authored.capabilities;
+    // Task 7: declara o tipo passivo 3D ao pai (override da resolução por id).
+    // Só '3d' é enviado — os restantes tipos mantêm a resolução por id do pai.
+    if (authored.type === '3d') msg.elementType = '3d';
     return msg;
   }
 
@@ -717,6 +757,8 @@ export const PREVIEW_HELPER_SCRIPT = `(function () {
       var el = target && target.closest ? target.closest('[id],[data-hf-id]') : null;
       if (!el) return;
       var id = el.getAttribute('data-hf-id') || el.id;
+      // Task 7: cena 3D é passiva/baked — nunca entra em edição inline de texto.
+      if (isThreeSceneEl(el)) return;
       if (inferElementTypeFromId(id) !== 'text') return;
       enterEditMode(el);
     } catch (e) { /* never break the preview */ }
@@ -731,6 +773,12 @@ export const PREVIEW_HELPER_SCRIPT = `(function () {
   // ── V5-P8B §2.2: keyframes leves — mesma via S09/S23 ─────────────────
   ${KEYFRAME_APPLY_SOURCE}
   ${CHART_APPLY_SOURCE}
+  // ── Task 7 (Video Motion 2e): materialização local de cenas 3D curadas ──
+  // Fonte partilhada com o bloco persistido (three-presets.js). O proxy-tween
+  // é ADICIONADO à timeline já registada (no-clobber) — seek da timeline = frame
+  // exato da cena (preview ↔ render coerentes). Usa o THREE vendored da
+  // composição (global THREE do data-URI 0.160.0), nunca uma dep da app.
+  ${THREE_APPLY_SOURCE}
   // ── V5-P5C/P5B §10.3: materialização local de volume/fades de áudio ──
   // Fonte partilhada com o bloco persistido (audio-presets.js) — mesma
   // estratégia da S09: hot-swap re-corre o applier na timeline já bindada,
@@ -769,6 +817,22 @@ export const PREVIEW_HELPER_SCRIPT = `(function () {
       if (prC === 'chart') return true;
     }
     return false;
+  }
+
+  // Task 7 (Video Motion 2e): chave ordenada dos ids dos canvases 3D presentes.
+  // Filtro CANVAS (consistente com isThreeSceneEl): um não-canvas com
+  // data-three-preset NÃO conta como cena 3D e nunca deve disparar re-aplicação.
+  // Comparada antes/depois de um lote de patches para detetar insert/remove
+  // estrutural de uma cena 3D (gatilho da re-materialização). Props three num
+  // canvas existente NÃO mudam a chave — o authoring 3D é LLM-only/passivo, pelo
+  // que não há patches de props three no fluxo do editor; evitar recriar o
+  // renderer sobre um canvas vivo é o que mantém o contexto WebGL saudável.
+  function threeCanvasKey() {
+    var els = document.querySelectorAll('canvas[data-three-preset]');
+    var ids = [];
+    for (var i = 0; i < els.length; i++) { if (els[i].id) ids.push(els[i].id); }
+    ids.sort();
+    return ids.join(',');
   }
 
   // V5-P5C: estado vivo IMEDIATO (volume/mute audíveis sem esperar seek;
@@ -859,6 +923,12 @@ export const PREVIEW_HELPER_SCRIPT = `(function () {
 
     if (data.action === 'patch' && Object.prototype.toString.call(data.patches) === '[object Array]') {
       var nodeOpTouched = false;
+      // Task 7: snapshot do conjunto de canvases 3D ANTES do lote — a
+      // re-materialização three só dispara quando o conjunto MUDA (insert/remove
+      // estrutural de um canvas data-three-*). Re-aplicar sobre um canvas vivo
+      // recriaria o WebGLRenderer no mesmo contexto (perda de contexto / uniforms
+      // inválidos em browser real); node-ops noutros elementos não tocam o 3D.
+      var threeKeyBefore = threeCanvasKey();
       for (var i = 0; i < data.patches.length; i++) {
         var p = data.patches[i];
         if (!p || typeof p.selector !== 'string' || typeof p.property !== 'string') continue;
@@ -994,6 +1064,13 @@ export const PREVIEW_HELPER_SCRIPT = `(function () {
       if (nodeOpTouched || patchTouchesChart(data.patches)) {
         try { __vpApplyCharts(); } catch (eChart) { /* nunca quebrar o preview */ }
       }
+      // Task 7 (Video Motion 2e): cena 3D — re-materializa SÓ quando o conjunto
+      // de canvases data-three-* mudou (insert/remove estrutural). O proxy-tween
+      // volta à timeline JÁ bindada (no-clobber); seek da timeline move a cena.
+      // Node-ops noutros elementos / props não-estruturais não recriam o renderer.
+      if (threeCanvasKey() !== threeKeyBefore) {
+        try { __vpApplyThree(); } catch (eThree) { /* nunca quebrar o preview */ }
+      }
       // V5-P5C §10.3: lote tocou áudio → estado vivo imediato + fades.
       var audioTouched = patchTouchesAudio(data.patches);
       if (audioTouched) {
@@ -1071,6 +1148,34 @@ export const PREVIEW_HELPER_SCRIPT = `(function () {
 
   // E06: chart hosts are static; render them once at boot (idempotent).
   try { __vpApplyCharts(); } catch (eChartBoot) { /* nunca quebrar o preview */ }
+
+  // ── Task 7 (Video Motion 2e): boot da cena 3D após o bind da timeline ──────
+  // O bloco persistido (__vp-three-materialized__) já materializa em parse-time
+  // (antes de </body>), criando a timeline + proxy-tween ANTES de o runtime
+  // bindar. Aqui só (re-)aplicamos quando NADA está aplicado — re-aplicar sobre
+  // um canvas vivo perderia o contexto WebGL (forceContextLoss no kill-previous)
+  // e o novo renderer não o recupera no mesmo canvas. O retry limitado cobre
+  // gsap/THREE/timeline ainda não prontos; idempotente. Usa o THREE vendored da
+  // composição (global THREE do data-URI 0.160.0), nunca uma dep da app.
+  function applyThreeWhenBound() {
+    var tries = 0;
+    function attempt() {
+      tries += 1;
+      if ((window.__vpThreeApplied || []).length > 0) return; // cena já viva — não matar
+      var applied = [];
+      try { applied = __vpApplyThree() || []; } catch (eThreeBoot) { /* nunca quebrar o preview */ }
+      var hasCanvas = false;
+      try { hasCanvas = !!document.querySelector('canvas[data-three-preset]'); } catch (eQ3) { /* sem DOM */ }
+      if (applied.length > 0 || !hasCanvas || tries >= 20) return;
+      setTimeout(attempt, 100);
+    }
+    attempt();
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () { setTimeout(applyThreeWhenBound, 0); });
+  } else {
+    setTimeout(applyThreeWhenBound, 0);
+  }
 })();`;
 
 /**

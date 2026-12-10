@@ -34,7 +34,7 @@ import { injectPreviewHelper, injectPreviewRuntime, injectSourceIdentity, resolv
 import { normalizeManualGeometry } from "./geometry-layout.js";
 import { verifyPreviewToken } from "./preview-token.js";
 import { applyPatchesLinkedom, applyTimelineRestructure, normalizeClipWindows } from "./patch-engine.js";
-import { sanitizeCompositionTweens, sanitizeTimelineRegistry, extractLintFindings } from "./composition-sanitizer.js";
+import { sanitizeCompositionTweens, sanitizeTimelineRegistry, extractLintFindings, materializeThreeBlock } from "./composition-sanitizer.js";
 import { lintClipWindows, lintGsapTargets } from "./window-lint.js";
 import {
   classifyCheckEnvelope,
@@ -1042,6 +1042,13 @@ async function stageJob(body, { publishPreview = true, resolvePublished = true }
       threeRuntime: runtimeBundles.three,
       fontFaceStyle,
     });
+    // Video Motion & three.js (Task 6, Important 2): build-time materialization
+    // of the curated 3D presets. LLM-authored data-three-* never passes through a
+    // patch batch, so insert the static __vp-three-materialized__ block here on the
+    // staging path (the vendored three data-URI is already in </head> above). Zero
+    // specs → block stripped; byte-idempotent, so non-3D compositions are unchanged.
+    // canonicalHtml below captures this, so both the rendered and persisted HTML carry it.
+    index_html = materializeThreeBlock(index_html);
   }
 
   let jobMediaValidation = null;
