@@ -1,12 +1,13 @@
 import { createRequire } from "module";
 import { createHash } from "crypto";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from "fs";
-import { join, basename } from "path";
+import { join, basename, dirname } from "path";
 
 const require = createRequire(import.meta.url);
 
 const RUNTIME_SCRIPT_RE = /(?:@heygen\/hyperframes|@hyperframes\/core|cdn\.hyperframes\.io|hyperframe(?:s)?(?:[.-]runtime|\.min)?\.js)/i;
 const GSAP_SCRIPT_RE = /(?:^|[\/@])gsap(?:@|[.\/-]|$)/i;
+const THREE_SCRIPT_RE = /(?:^|[\/@])three(?:@|[.\/-]|$)/i;
 // Matches fonts.googleapis.com / fonts.gstatic.com references including
 // preconnect links (no path) — the trailing slash is optional.
 const GOOGLE_FONTS_RE = /https?:\/\/fonts\.(?:googleapis|gstatic)\.com(?:[\/"'\s>]|$)/i;
@@ -18,6 +19,21 @@ function resolvePackageFile(specifier) {
   } catch {
     return null;
   }
+}
+
+// three@0.160.0 ships the UMD `build/three.min.js` on disk, but its
+// package.json `exports` map only exposes "." (→ build/three.cjs) — every
+// `build/*` subpath throws ERR_PACKAGE_PATH_NOT_EXPORTED, so
+// require.resolve("three/build/three.min.js") fails (unlike gsap, whose
+// exports expose ./dist/gsap.min.js). Try the direct specifier first
+// (future-proof if three ever re-exports it), then derive the sibling UMD
+// file from the resolvable package entry. The global UMD build is required:
+// the ESM three.module.js exposes no `window.THREE` for composition <script>s.
+function resolveThreeBuildFile(filename) {
+  const direct = resolvePackageFile(`three/build/${filename}`);
+  if (direct) return direct;
+  const entry = resolvePackageFile("three");
+  return entry ? join(dirname(entry), filename) : null;
 }
 
 function firstExisting(paths) {
@@ -88,13 +104,20 @@ export function loadVendoredRuntimeBundles() {
     resolvePackageFile("gsap/dist/gsap.min.js"),
     "/usr/local/lib/node_modules/gsap/dist/gsap.min.js",
   ]);
+  const threePath = firstExisting([
+    process.env.THREE_RUNTIME_PATH,
+    resolveThreeBuildFile("three.min.js"),
+    "/usr/local/lib/node_modules/three/build/three.min.js",
+  ]);
 
   const rawHyperframes = hyperframesPath ? readFileSync(hyperframesPath, "utf8") : "";
   return {
     hyperframes: patchPreviewRuntimeAudio(rawHyperframes),
     gsap: gsapPath ? readFileSync(gsapPath, "utf8") : "",
+    three: threePath ? readFileSync(threePath, "utf8") : "",
     hyperframesPath,
     gsapPath,
+    threePath,
   };
 }
 
@@ -105,7 +128,7 @@ function scriptSrc(tag) {
 
 function isRuntimeScript(tag) {
   const src = scriptSrc(tag);
-  return Boolean(src && (RUNTIME_SCRIPT_RE.test(src) || GSAP_SCRIPT_RE.test(src)));
+  return Boolean(src && (RUNTIME_SCRIPT_RE.test(src) || GSAP_SCRIPT_RE.test(src) || THREE_SCRIPT_RE.test(src)));
 }
 
 function escapeInlineScript(bundle) {
@@ -147,11 +170,24 @@ export function markGsapDataUri(uri) {
     `data:${media};name=gsap.min.js${flag ?? ""},`);
 }
 
+/** Ensure a data-URI src is recognizable as three.js by lint (`/three/i` on
+ * src). Parallel to markGsapDataUri: the opaque base64 payload of the UMD
+ * bundle is not reliably detectable, so the src carries `name=three.min.js`.
+ * Browsers ignore unknown data-URI parameters and execute the script. */
+export function markThreeDataUri(uri) {
+  const src = String(uri || "");
+  if (!src || /three/i.test(src)) return src;
+  return src.replace(/^data:([^,]*?)(;base64)?,/i, (_match, media, flag) =>
+    `data:${media};name=three.min.js${flag ?? ""},`);
+}
+
 export function sanitizeCompositionForOffline(html, {
   hyperframesRuntime = "",
   gsapRuntime = "",
   gsapDataUri = "",
   gsapSrc = VENDORED_GSAP_ASSET_PATH,
+  threeRuntime = "",
+  threeDataUri = "",
   fontFaceStyle = "",
 } = {}) {
   if (typeof html !== "string") return html;
@@ -176,6 +212,15 @@ export function sanitizeCompositionForOffline(html, {
   if (resolvedGsapUri) {
     // base64 is quote-safe for attribute splicing.
     localScripts.push(`<script data-vp-vendored="gsap" src="${resolvedGsapUri}"></script>`);
+  }
+  // three.js (Video Motion initiative): same data-URI src strategy as GSAP —
+  // never inline (the UMD bundle's own Math.random trips lint's
+  // non_deterministic_code rule) and never a payload asset (`__vp_*` names are
+  // rejected by job-contract.js). Loads after GSAP so 3D scenes can be tweened.
+  const resolvedThreeUri = markThreeDataUri(threeDataUri
+    || (threeRuntime ? `data:text/javascript;base64,${Buffer.from(String(threeRuntime), "utf8").toString("base64")}` : ""));
+  if (resolvedThreeUri) {
+    localScripts.push(`<script data-vp-vendored="three" src="${resolvedThreeUri}"></script>`);
   }
   if (localScripts.length === 0) return sanitized;
 

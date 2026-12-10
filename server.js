@@ -1035,6 +1035,11 @@ async function stageJob(body, { publishPreview = true, resolvePublished = true }
     }
     index_html = sanitizeCompositionForOffline(index_html, {
       gsapRuntime: runtimeBundles.gsap,
+      // Video Motion & three.js (Task 2): pass the vendored three.js bundle
+      // exactly parallel to GSAP above — the sanitizer derives the marked
+      // data-URI src (name=three.min.js) from the runtime text, so 3D
+      // compositions render offline with no CDN and no payload asset.
+      threeRuntime: runtimeBundles.three,
       fontFaceStyle,
     });
   }
