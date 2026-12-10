@@ -106,9 +106,27 @@ function hasSvgAncestor(el) {
 }
 
 /**
+ * Task 7 (Video Motion 2e): um <canvas> com qualquer atributo data-three-* é
+ * uma cena 3D passiva/baked (authoring LLM-only). Deteção attribute-based,
+ * espelho de resolveElementTypeFromHtml (app) e isThreeSceneEl (helper).
+ */
+function hasThreeAttr(el) {
+  if (typeof el.getAttribute === "function" && el.getAttribute("data-three-preset") !== null) return true;
+  const attrs = el.attributes;
+  if (attrs && typeof attrs.length === "number") {
+    for (let i = 0; i < attrs.length; i++) {
+      const name = attrs[i] && attrs[i].name;
+      if (name && /^data-three-/.test(name)) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * F05: inferência de tipo com proveniência explícita e sem coercion
  * group/shape→text. Ordem: data-element-type explícito → token estável →
  * prefixo → tag → svg → background → fallback text (marcado).
+ * Task 7: canvas data-three-* → '3d' (passivo) antes do fallback text.
  */
 function inferTypeV2(el) {
   const explicit = (el.getAttribute("data-element-type") || "").trim().toLowerCase();
@@ -123,6 +141,7 @@ function inferTypeV2(el) {
     if (re.test(prefix)) return { type, provenance: "prefix" };
   }
   const tag = (el.tagName || "").toLowerCase();
+  if (tag === "canvas" && hasThreeAttr(el)) return { type: "3d", provenance: "three" };
   if (tag === "img") return { type: "image", provenance: "tag" };
   if (tag === "video") return { type: "video", provenance: "tag" };
   if (tag === "audio") return { type: "audio", provenance: "tag" };
@@ -400,8 +419,10 @@ export function deriveElements(html, opts = {}) {
       reorderable: true,
       hideable: true,
       lockable: true,
-      duplicable: true,
-      removable: true,
+      // Task 7 (Video Motion 2e): cena 3D passiva/baked — sem duplicar/remover
+      // (authoring LLM-only; o editor não expõe operações de nó sobre 3D).
+      duplicable: type !== "3d",
+      removable: type !== "3d",
       editableAsText: type === "text",
     };
 
