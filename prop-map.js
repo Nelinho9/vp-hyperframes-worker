@@ -58,6 +58,13 @@ export const PROP_MAP = {
   duration: { output: "data-duration", kind: "attr", unit: "" },
   mediaStart: { output: "data-media-start", kind: "attr", unit: "" },
   mediaOffset: { output: "data-media-offset", kind: "attr", unit: "" },
+  // Video Motion & three.js (Task 6): transporte declarativo dos presets 3D
+  // curados — materialização seek-safe __vp-three-materialized__ (three-presets).
+  threePreset: { output: "data-three-preset", kind: "attr", unit: "" },
+  threeCount: { output: "data-three-count", kind: "attr", unit: "" },
+  threeSpeed: { output: "data-three-speed", kind: "attr", unit: "" },
+  threeScale: { output: "data-three-scale", kind: "attr", unit: "" },
+  threeColors: { output: "data-three-colors", kind: "attr", unit: "" },
 };
 
 /** Serialização canónica — espelhada num teste do frontend (paridade CI). */

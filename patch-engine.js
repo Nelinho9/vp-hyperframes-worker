@@ -42,6 +42,7 @@ import { PROP_MAP, UI_ONLY_PROPS, GEOM_CONSUMPTION, computeGeomDelta } from "./p
 import { collectAnimSpecs, upsertAnimBlock } from "./anim-presets.js";
 import { collectKeyframeSpecs, upsertKeyframeBlock, touchesKeyframeProps } from "./keyframes-presets.js";
 import { touchesChartProps, upsertChartBlock } from "./chart-presets.js";
+import { collectThreeSpecs, upsertThreeBlock, touchesThreeProps } from "./three-presets.js";
 import { touchesAudioProps, upsertAudioBlock } from "./audio-presets.js";
 import {
   TRANSITION_TWEENS,
@@ -429,6 +430,10 @@ export function applyPatchesLinkedom(html, patches) {
   // insert/remove a host and a chart prop changes it. Refresh/remove the single
   // block accordingly (no timeline work).
   if (touchedNode || touchesChartProps(patches)) outHtml = upsertChartBlock(outHtml);
+  // Video Motion & three.js (Task 6): cenas 3D curadas — bloco estático
+  // __vp-three-materialized__ dirigido pela timeline seeked (proxy-tween). Um
+  // node-op pode inserir/remover um canvas data-three; uma prop three muda-o.
+  if (touchedNode || touchesThreeProps(patches)) outHtml = upsertThreeBlock(outHtml, collectThreeSpecs(document));
   return { html: outHtml, applied, created };
 }
 
@@ -969,6 +974,9 @@ export function applyTimelineRestructure(html, scenes, fps = 30, transitions = [
   // to the pre-P4B endpoint.
   if (replacedId !== null) {
     outHtml = upsertAnimBlock(outHtml, collectAnimSpecs(document));
+    // Task 6: o fragmento pode transportar um canvas data-three-* — refresca o
+    // bloco three pela mesma via estática (specs derivadas do DOM pós-swap).
+    outHtml = upsertThreeBlock(outHtml, collectThreeSpecs(document));
   }
 
   return { html: outHtml, applied, removed, replaced: replacedId };
