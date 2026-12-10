@@ -266,6 +266,37 @@ fails lint and cannot be rendered.
 - Never pair a CSS initial transform with a GSAP tween on the same property
   (use \`gsap.fromTo\` for the initial state instead).
 
+## three.js freeform scenes — seek-safe and deterministic (Video Motion)
+three.js (pinned three@0.160.0, vendored offline) is OPTIONAL and only for a
+3D/particle layer. When the composition uses THREE., include the three script
+tag above and make the scene a PURE function of virtual time t — the same
+seek-safe model as the GSAP timeline, not a render loop:
+- Drive every frame from ONE paused GSAP proxy-tween added to the EXISTING
+  window.__timelines["main"] timeline (never a second timeline, never .play()):
+    var proxy = { t: 0 };
+    tl.to(proxy, { t: DURATION, duration: DURATION, ease: "none",
+      onUpdate: function () { renderAt(proxy.t); } }, 0);
+    renderAt(0);   // correct first frame before any seek
+  renderAt(t) derives every rotation/position/scale/camera value from t alone,
+  then calls renderer.render(scene, camera). Seeking to T = the exact t=T frame.
+- NEVER a free render loop: no requestAnimationFrame, no
+  renderer.setAnimationLoop, no setInterval driving renderer.render.
+- Deterministic only: NEVER Math.random() or Date.now() — derive scatter from
+  an index-based integer hash (Math.imul mixing), bake schedules, and use
+  finite repeats (never repeat: -1).
+- preserveDrawingBuffer: true is REQUIRED on the WebGLRenderer (captured frames
+  are blank without it). The canvas is a normal .clip with data-start /
+  data-duration / data-track-index and explicit width/height; size the
+  renderer with renderer.setPixelRatio(1); renderer.setSize(w, h, false).
+- Performance budget (SwiftShader CPU rasterization; F0 spike ~3x headroom):
+  ≤ ~2000 particles (one shared THREE.Points BufferGeometry); low-poly
+  geometry; no postprocessing chains (no EffectComposer/SSAO/bloom — fake glow
+  with additive-blended points instead); one renderer per composition; never
+  allocate THREE.* inside renderAt.
+- Naming: never name a composition-local script three-* (e.g. three-scene.js) —
+  the offline sanitizer strips the three- prefix. Keep scene code in a plain
+  inline <script>. No addons, no ES-module imports.
+
 ## Text legibility over media (non-negotiable — V5.22 Fase H1)
 - All text layers MUST have z-index strictly greater than any scrim/overlay/plate
   in the same scene. Set explicit z-index on both layers — never rely on DOM

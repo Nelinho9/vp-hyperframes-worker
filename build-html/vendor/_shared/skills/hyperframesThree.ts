@@ -96,4 +96,38 @@ deadline and ≤4GB memory. Keep scenes cheap:
   would strip/replace it. Keep scene code in a plain inline <script>.
 - three@0.160.0 ships a UMD build exposing the global THREE — no ES-module
   imports, no bundler, no addons.
+
+## Curated presets — freeform starting points
+The offline catalog ships four curated THREE presets (data-three-* in the
+editor, materialized to a build-time scene). They are NOT a runtime API for
+hand-written code: read each shape, then adapt/extend the code yourself while
+keeping the seek-safe contract above authoritative. Each is a cheap, reliable
+start:
+- particleField — additive point cloud (≤2000 THREE.Points, one shared buffer)
+  drifting by an index-derived hash; cheap glow, no bloom.
+- logoReveal3D — a flat/shallow logo or wordmark mesh fanning in around Y as t
+  advances; unlit or lightly lit, centered.
+- productPedestal — a low-poly cylinder/box pedestal with a slowly orbiting key
+  light; one hero mesh, no shadows.
+- gradientBlob — a low-segment sphere/torus deforming via index/t math with a
+  two-color material gradient.
+Adapt these freely, but never trade away the contract: ONE paused proxy-tween on
+window.__timelines["main"] (onUpdate → renderer.render), no free loop, no
+Math.random / Date.now, finite repeats.
+
+## Freeform patterns — composing your own seek-safe scene
+- Custom geometry: build BufferGeometry position/color Float32Arrays ONCE at
+  setup (deterministic, index-derived scatter via an integer hash of the
+  vertex index), then only mutate object.rotation/position/scale inside
+  renderAt(t).
+- Multi-mesh assembly: group meshes in a THREE.Group and derive each child's
+  transform from t (e.g. rot = base + speed * t) — no per-frame allocation.
+- Camera motion: orbit by setting camera.position from t (cos/sin of
+  angle = speed * t), then camera.lookAt(fixedTarget); never accumulate state.
+- Particle motion: position each point from a baked base + f(t, index); use
+  Math.imul-based integer hashing for pseudo-random scatter, never
+  Math.random().
+- Everything renders through ONE renderer.render(scene, camera) call inside the
+  proxy-tween onUpdate; call renderAt(0) once at setup so the first frame is
+  correct before any seek.
 `.trim();

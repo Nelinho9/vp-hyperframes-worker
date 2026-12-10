@@ -1603,6 +1603,13 @@ export function edgeLintHtml(
     });
   }
 
+  // Rule 12c (Video Motion Task 8): three.js determinism. Composition-local
+  // three.js code MUST be a pure function of virtual time t, driven by the
+  // GSAP proxy-tween. A free rAF/setAnimationLoop loop or Math.random/Date.now
+  // breaks seek-safety (frames stop being reproducible from t). Gated on
+  // three.js usage so GSAP-only compositions never flag.
+  findings.push(...checkThreeDeterminism(source));
+
   // Rule 13/14 (V4-04B): storyboard duration gate + data-end consistency.
   const clipTimings = parseClipTimings(source);
   findings.push(...checkClipEndConsistency(clipTimings));
@@ -1673,6 +1680,69 @@ function checkTypographyScale(source: string): EdgeLintFinding[] {
         if (findings.length >= 3) break;
       }
     }
+  }
+  return findings;
+}
+
+/**
+ * Rule 12c (Video Motion Task 8): three.js determinism.
+ *
+ * Gated on three.js usage — either a `THREE.` reference or the vendored
+ * three script tag. Composition-local three.js code MUST be a pure function of
+ * virtual time t, driven by ONE paused GSAP proxy-tween (`onUpdate` →
+ * `renderAt(t)` → `renderer.render`). A free render loop
+ * (`requestAnimationFrame` / `renderer.setAnimationLoop`) or wall-clock /
+ * non-deterministic sources (`Math.random()` / `Date.now()`) make frames
+ * unreproducible when the engine seeks — reject them (severity error).
+ *
+ * Strings and comments are stripped from the inline scripts before scanning so
+ * prose/URLs never false-positive, and the sanctioned proxy-tween has none of
+ * these constructs, so it stays silent.
+ */
+function checkThreeDeterminism(source: string): EdgeLintFinding[] {
+  const findings: EdgeLintFinding[] = [];
+  const hasThreeScript = /<script\b[^>]*src="[^"]*three[^"]*"/i.test(source);
+  const usesThree = /\bTHREE\./.test(source) || hasThreeScript;
+  if (!usesThree) return findings;
+
+  // Only composition-local inline scripts; drop comments + string literals so
+  // the scan never trips on prose that merely mentions the forbidden calls.
+  const code = inlineScripts(source)
+    .map((script) => stripJsComments(stripJsStrings(script)))
+    .join('\n');
+
+  const checks: Array<{ re: RegExp; label: string; hint: string }> = [
+    {
+      re: /\brequestAnimationFrame\s*\(/,
+      label: 'requestAnimationFrame',
+      hint: 'the engine seeks the paused timeline; never drive renders from a free rAF loop',
+    },
+    {
+      re: /\bsetAnimationLoop\s*\(/,
+      label: 'renderer.setAnimationLoop',
+      hint: 'a free animation loop is not seek-safe — call renderer.render inside the proxy-tween onUpdate instead',
+    },
+    {
+      re: /\bMath\s*\.\s*random\s*\(/,
+      label: 'Math.random()',
+      hint: 'use an index-derived integer hash (Math.imul mixing) so every frame is reproducible from t',
+    },
+    {
+      re: /\bDate\s*\.\s*now\s*\(/,
+      label: 'Date.now()',
+      hint: 'derive every value from the virtual time t, never from wall-clock time',
+    },
+  ];
+
+  for (const check of checks) {
+    if (!check.re.test(code)) continue;
+    findings.push({
+      code: 'three_non_deterministic',
+      severity: 'error',
+      message:
+        `three.js composition uses ${check.label}, which breaks seek-safety — ${check.hint}. `
+        + 'Drive rendering with ONE paused GSAP proxy-tween on window.__timelines["main"] (onUpdate → renderAt(t) → renderer.render).',
+    });
   }
   return findings;
 }
