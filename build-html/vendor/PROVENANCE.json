@@ -1,8 +1,8 @@
 {
   "contract": "build-html-vendor.v1",
   "source_repo": "visttapro (supabase/functions)",
-  "source_commit": "9b8d96e60b004873ed46840070407c30bf132719",
-  "synced_at": "2026-12-09T02:58:54.359Z",
+  "source_commit": "95fa54a57f4eb2c5ed67954fb05af9500f361b99",
+  "synced_at": "2026-12-10T16:34:02.431Z",
   "node_requirement": ">=22.18 (native TypeScript type stripping)",
   "rewrites": [
     {
@@ -24,7 +24,7 @@
     "_shared/respanTracing.ts": "eb61957105f983aab50f41d97d480209f726804bd82d4a79942dc9a45433bae7",
     "_shared/sfxCatalog.ts": "7047b29efa32a62d1d38de45c08e74b0943fa3fda0d5a8f468b6fdeef171c99b",
     "_shared/sha256.ts": "77328cd9be7d89a8ab5f482df2534f1b3fa817c3c047da309f754fe5946db346",
-    "_shared/skills/hyperframesAnimation.ts": "360954c7342506621e635e01ecb56213ccdf4aa30f8be275109ed130622409cd",
+    "_shared/skills/hyperframesAnimation.ts": "69b394a4186879faa1ff930596bd0a6aff756f41bad39be794bdf7ff57d38a3d",
     "_shared/skills/hyperframesCore.ts": "bea1844fd556ad9001e82f519b7359afcb9cb587d0607b32faaff5758b2c1bee",
     "_shared/skills/hyperframesCreative.ts": "df7119aef8cb720b38382f8dc95ad1840f493055606a500cdded4a9ba99ba429",
     "_shared/skills/mediaUse.ts": "2732277a32ffec3b5859a1d7de1031186f7de31e908858d8db3ad954360d241f",
