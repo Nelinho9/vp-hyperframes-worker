@@ -17,6 +17,11 @@ import { describe, expect, it } from 'vitest';
 import { parseHTML } from 'linkedom';
 import vm from 'node:vm';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { createRequire } from 'node:module';
 import {
   THREE_PRESETS,
   THREE_PRESETS_CANONICAL_JSON,
@@ -28,13 +33,17 @@ import {
   buildThreeBlock,
   upsertThreeBlock,
 } from './three-presets.js';
+import { materializeThreeBlock } from './composition-sanitizer.js';
+import { normalizeClipWindows } from './patch-engine.js';
+
+const require = createRequire(import.meta.url);
 
 /** String canónica — hardcode idêntico ao teste do app (paridade CI). */
 const EXPECTED_CANONICAL =
   '{"particleField":{"kind":"points","count":1200,"size":4,"speed":0.32,"scale":1,"colors":["#7fc4ff","#ffd9a8"],"background":"#05060a"},"logoReveal3D":{"kind":"logo","speed":0.85,"scale":1,"colors":["#dfe6f2","#8fb7ff"],"background":"#05060a"},"productPedestal":{"kind":"pedestal","speed":0.6,"scale":1,"colors":["#cfd8e6","#8fb7ff"],"background":"#0a0c12"},"gradientBlob":{"kind":"blob","speed":0.4,"scale":1,"colors":["#6fa8ff","#ff8fc4"],"background":"#05060a"}}';
 
 /** sha256 da fonte aplicadora — idêntico ao teste do app (paridade byte-exata). */
-const EXPECTED_APPLY_SHA256 = 'c95059dfdf2229db16de2d64ebb0e4cb2fb18fbf54f6bd77db9703ef5af0aefc';
+const EXPECTED_APPLY_SHA256 = '04bad80ca96b06ee03dbad933ad622d4d17312a4ef170d0f90881d21053eec89';
 
 describe('THREE_PRESETS — tabela canónica (Task 6)', () => {
   it('serialização idêntica nos DOIS repos', () => {
@@ -437,5 +446,122 @@ describe('upsertThreeBlock — bloco único, estático, idempotente, removível'
     const block = buildThreeBlock(SPECS);
     const body = block.replace(/^<script[^>]*>/, '').replace(/<\/script>$/, '');
     expect(() => new vm.Script(body)).not.toThrow();
+  });
+});
+
+// ─── C1 regression: real pinned CLI lint over the materialized block ───────
+// The worker stages the __vp-three-materialized__ block and THEN runs the
+// pinned `hyperframes lint` (server.js runRender → buildF04LintArgv). The
+// applier creates a timeline in its fallback path, so its registration MUST
+// be the literal `window.__timelines[...] = tl` form the CLI's
+// gsap_timeline_not_registered rule recognises (a `reg[tlKey] = tl` alias
+// fails lint and hard-blocks every catalog composition).
+const HYPERFRAMES_PIN = '0.7.109';
+const CLI_PKG_PATH = require.resolve('hyperframes/package.json');
+const CLI_PKG = JSON.parse(readFileSync(CLI_PKG_PATH, 'utf8')) as { version: string };
+const CLI_ENTRY = join(dirname(CLI_PKG_PATH), 'bin', 'hyperframes.mjs');
+
+/** Post-sanitize staged 3D composition (vendored data-URI runtime tags in head). */
+const STAGED_3D = `<!doctype html>
+<html><head><title>t</title>
+<script data-vp-vendored="gsap" src="data:text/javascript;name=gsap.min.js;base64,AAAA"></script>
+<script data-vp-vendored="three" src="data:text/javascript;name=three.min.js;base64,BBBB"></script>
+</head>
+<body>
+<div id="scene-root" class="composition" data-composition-id="main" data-start="0" data-duration="10" data-width="1080" data-height="1920">
+  <div id="scene-1" class="clip" data-start="0" data-duration="5" data-track-index="0">
+    <canvas id="scene-1-three-1" width="1080" height="1920" data-three-preset="particleField"></canvas>
+  </div>
+  <div id="scene-2" class="clip" data-start="5" data-duration="5" data-track-index="0">
+    <h1 id="scene-2-text-1">H</h1>
+  </div>
+</div>
+<script>
+window.__timelines = window.__timelines || {};
+window.__timelines["main"] = gsap.timeline({ paused: true });
+window.__timelines["main"].fromTo("#scene-2-text-1", { opacity: 0 }, { opacity: 1, duration: 0.6, ease: "power2.out" }, 5.2);
+</script>
+</body></html>`;
+
+describe('C1 regression — materialized catalog block passes the pinned lint', () => {
+  it('usa a registração literal window.__timelines[tlKey] = tl', () => {
+    expect(THREE_APPLY_SOURCE).toContain('window.__timelines[tlKey] = tl;');
+    expect(THREE_APPLY_SOURCE).not.toContain('reg[tlKey] = tl;');
+  });
+
+  it(`hyperframes ${HYPERFRAMES_PIN} lint → ok:true over materializeThreeBlock(<data-three-preset>)`, () => {
+    // The installed CLI IS the pin (package.json dependency) — a silent
+    // upgrade must fail here, not in production renders.
+    expect(CLI_PKG.version).toBe(HYPERFRAMES_PIN);
+    const dir = mkdtempSync(join(tmpdir(), 'vp-three-lint-'));
+    try {
+      writeFileSync(join(dir, 'index.html'), materializeThreeBlock(STAGED_3D));
+      // Mirrors buildLintArgv(): `hyperframes lint --json <jobDir>`, argv-only.
+      const res = spawnSync(process.execPath, [CLI_ENTRY, 'lint', '--json', dir], {
+        encoding: 'utf8',
+        timeout: 120_000,
+      });
+      const json = JSON.parse(String(res.stdout ?? '{}')) as {
+        ok?: boolean;
+        findings?: Array<{ code?: string; severity?: string }>;
+        _meta?: { version?: string };
+      };
+      expect(json._meta?.version).toBe(HYPERFRAMES_PIN);
+      expect(json.findings ?? []).toEqual([]);
+      expect(json.ok).toBe(true);
+      expect(res.status).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 150_000);
+});
+
+// ─── C2 regression: taught canvas shape survives normalizeClipWindows ──────
+// The digest/buildStep teach a PLAIN <canvas> nested inside the scene's clip
+// (no class="clip", no data-start/duration/track). normalizeClipWindows
+// relocates every ROOT-owned `.clip` into a contiguous sequence — a canvas
+// that declared its own clip window got moved OUT of its scene (invisible).
+const DIGEST_SHAPE = `<!doctype html><html><body>
+<div id="scene-root" data-composition-id="main" data-duration="10" data-width="1080" data-height="1920">
+  <div id="scene-1" class="clip" data-start="0" data-duration="5" data-track-index="0">
+    <canvas id="scene-1-three-1" width="1080" height="1920" data-three-preset="particleField"></canvas>
+  </div>
+  <div id="scene-2" class="clip" data-start="5" data-duration="5" data-track-index="0">
+    <h1 id="scene-2-text-1">H</h1>
+  </div>
+</div>
+</body></html>`;
+
+describe('C2 regression — canvas shape taught in the digest survives normalization', () => {
+  it('canvas aninhado SEM atributos clip não é relocado (janela vem da cena)', () => {
+    const { html, adjusted } = normalizeClipWindows(DIGEST_SHAPE, 30);
+    const { document } = parseHTML(html);
+    const canvas = document.querySelector('#scene-1-three-1');
+    expect(canvas).toBeTruthy();
+    // linkedom returns '' for a missing class, so assert attribute PRESENCE.
+    expect(canvas!.hasAttribute('class')).toBe(false);
+    expect(canvas!.hasAttribute('data-start')).toBe(false);
+    expect(canvas!.hasAttribute('data-duration')).toBe(false);
+    expect(canvas!.hasAttribute('data-track-index')).toBe(false);
+    expect(adjusted.some((a) => a.id === 'scene-1-three-1')).toBe(false);
+    // Só as cenas são normalizadas (e já estavam na grelha — byte-estável).
+    const scenes = Array.from(document.querySelectorAll('.clip')).map((el) => [
+      (el as HTMLElement).id,
+      el.getAttribute('data-start'),
+      el.getAttribute('data-duration'),
+    ]);
+    expect(scenes).toEqual([['scene-1', '0', '5'], ['scene-2', '5', '5']]);
+  });
+
+  it('a forma ANTIGA (canvas class="clip" + data-start) é relocada — razão da correção', () => {
+    const bad = DIGEST_SHAPE.replace(
+      '<canvas id="scene-1-three-1"',
+      '<canvas id="scene-1-three-1" class="clip" data-start="0" data-duration="5" data-track-index="0"',
+    );
+    const { html } = normalizeClipWindows(bad, 30);
+    const { document } = parseHTML(html);
+    const canvas = document.querySelector('#scene-1-three-1');
+    // 0 → 5: empurrado para fora da janela da sua cena (invisível no render).
+    expect(canvas!.getAttribute('data-start')).toBe('5');
   });
 });

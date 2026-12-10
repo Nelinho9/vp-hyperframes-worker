@@ -268,25 +268,36 @@ fails lint and cannot be rendered.
 
 ## three.js freeform scenes — seek-safe and deterministic (Video Motion)
 three.js (pinned three@0.160.0, vendored offline) is OPTIONAL and only for a
-3D/particle layer. When the composition uses THREE., include the three script
-tag above and make the scene a PURE function of virtual time t — the same
-seek-safe model as the GSAP timeline, not a render loop:
-- Drive every frame from ONE paused GSAP proxy-tween added to the EXISTING
-  window.__timelines["main"] timeline (never a second timeline, never .play()):
+3D/particle layer. Prefer the curated catalog below; hand-write a freeform
+scene only when the catalog cannot express the idea. When the composition uses
+THREE., include the three script tag above and make the scene a PURE function
+of virtual time t — the same seek-safe model as the GSAP timeline, not a
+render loop:
+- Drive every frame from ONE paused GSAP proxy-tween ADDED to the EXISTING
+  window.__timelines["main"] timeline (never create a second timeline, never
+  overwrite the registration, never .play()):
     var proxy = { t: 0 };
-    tl.to(proxy, { t: DURATION, duration: DURATION, ease: "none",
-      onUpdate: function () { renderAt(proxy.t); } }, 0);
+    var tl = window.__timelines && window.__timelines["main"];
+    if (tl) {
+      tl.to(proxy, { t: DURATION, duration: DURATION, ease: "none",
+        onUpdate: function () { renderAt(proxy.t); } }, SCENE_START);
+    }
     renderAt(0);   // correct first frame before any seek
+  BIND, don't create: the main script owns the single timeline. SCENE_START is
+  the scene clip's data-start, so proxy.t is the time elapsed in the scene.
   renderAt(t) derives every rotation/position/scale/camera value from t alone,
-  then calls renderer.render(scene, camera). Seeking to T = the exact t=T frame.
+  then calls renderer.render(scene, camera). Seeking to T = the exact frame.
 - NEVER a free render loop: no requestAnimationFrame, no
   renderer.setAnimationLoop, no setInterval driving renderer.render.
 - Deterministic only: NEVER Math.random() or Date.now() — derive scatter from
   an index-based integer hash (Math.imul mixing), bake schedules, and use
   finite repeats (never repeat: -1).
 - preserveDrawingBuffer: true is REQUIRED on the WebGLRenderer (captured frames
-  are blank without it). The canvas is a normal .clip with data-start /
-  data-duration / data-track-index and explicit width/height; size the
+  are blank without it). The canvas is a PLAIN canvas nested INSIDE the scene's
+  clip with only width/height attributes — NO class="clip", NO data-start /
+  data-duration / data-track-index on the canvas (the applier derives the
+  window from the closest ancestor with data-start; a canvas with its own clip
+  window is relocated out of the composition and renders invisible). Size the
   renderer with renderer.setPixelRatio(1); renderer.setSize(w, h, false).
 - Performance budget (SwiftShader CPU rasterization; F0 spike ~3x headroom):
   ≤ ~2000 particles (one shared THREE.Points BufferGeometry); low-poly
@@ -296,6 +307,30 @@ seek-safe model as the GSAP timeline, not a render loop:
 - Naming: never name a composition-local script three-* (e.g. three-scene.js) —
   the offline sanitizer strips the three- prefix. Keep scene code in a plain
   inline <script>. No addons, no ES-module imports.
+
+## Curated 3D catalog — PREFERRED 3D path (markup, materialized by the worker)
+For particle fields, logo reveals, product pedestals and gradient blobs do NOT
+hand-write three.js: declare a curated preset in markup and the worker
+materializes a seek-safe scene at staging time. A plain canvas nested inside
+the scene's clip, with a selector-safe id and explicit width/height:
+    <div id="scene-2" class="clip" data-start="3" data-duration="4" data-track-index="0">
+      <canvas id="scene-2-three-1" width="<W>" height="<H>"
+              data-three-preset="particleField"></canvas>
+    </div>
+- Presets: particleField | logoReveal3D | productPedestal | gradientBlob.
+- id — REQUIRED, unique, selector-safe ^[A-Za-z][\\w-]*$ (e.g.
+  scene-2-three-1). A canvas without a valid id or with an unknown preset is
+  ignored.
+- Optional params: data-three-count (1..2000), data-three-speed (0..4),
+  data-three-scale (0.1..5), data-three-colors ("#rrggbb,#rrggbb" — base,
+  accent). Omitted params use the preset defaults.
+- The canvas declares NO clip window of its own: no class="clip", no
+  data-start / data-duration / data-track-index (the scene window comes from
+  the ancestor clip).
+- ONE 3D scene per composition — exactly one canvas with data-three-preset.
+  Keep the vendored three script tag in <head> when the composition uses 3D.
+- The catalog is MARKUP, not a runtime API: never call or reimplement it from
+  hand-written JS, and never mix a catalog canvas with a freeform scene.
 
 ## Text legibility over media (non-negotiable — V5.22 Fase H1)
 - All text layers MUST have z-index strictly greater than any scrim/overlay/plate

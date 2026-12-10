@@ -1723,6 +1723,11 @@ function checkThreeDeterminism(source: string): EdgeLintFinding[] {
       hint: 'a free animation loop is not seek-safe — call renderer.render inside the proxy-tween onUpdate instead',
     },
     {
+      re: /\bsetInterval\s*\(/,
+      label: 'setInterval',
+      hint: 'a timer-driven render loop is not seek-safe — call renderer.render inside the proxy-tween onUpdate instead',
+    },
+    {
       re: /\bMath\s*\.\s*random\s*\(/,
       label: 'Math.random()',
       hint: 'use an index-derived integer hash (Math.imul mixing) so every frame is reproducible from t',

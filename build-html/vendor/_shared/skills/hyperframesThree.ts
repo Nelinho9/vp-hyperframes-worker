@@ -30,28 +30,36 @@ single paused timeline as every other element.
   rotation/position/scale/camera value from t alone, then calls
   renderer.render(scene, camera). No mutable trackers, no wall-clock reads,
   no state accumulated between frames.
-- Drive rendering with ONE paused GSAP proxy-tween on the composition
-  timeline registered on window.__timelines["main"] (DURATION = the
-  composition's data-duration in seconds):
+- Drive rendering with ONE paused GSAP proxy-tween ADDED to the composition
+  timeline already registered on window.__timelines["main"] (duration = the
+  scene's data-duration in seconds):
     var proxy = { t: 0 };
-    var tl = gsap.timeline({ paused: true });
-    tl.to(proxy, { t: DURATION, duration: DURATION, ease: "none",
-      onUpdate: function () { renderAt(proxy.t); } }, 0);
+    var tl = window.__timelines && window.__timelines["main"];
+    if (tl) {
+      tl.to(proxy, { t: DURATION, duration: DURATION, ease: "none",
+        onUpdate: function () { renderAt(proxy.t); } }, SCENE_START);
+    }
     renderAt(0);
-    window.__timelines = window.__timelines || {};
-    window.__timelines["main"] = tl;
-  Seeking the timeline to T renders the exact frame for t=T (ease "none"
-  keeps proxy.t equal to timeline time). Call renderAt(0) once at setup so
-  the first frame is correct before any seek.
+  BIND, don't create: the composition's main script owns the single timeline.
+  Never create a second timeline and NEVER assign window.__timelines["main"]
+  yourself — in a mixed DOM+3D composition that clobbers the authored DOM
+  tweens. SCENE_START is the scene clip's data-start, so proxy.t equals the
+  time elapsed inside the scene. Seeking the timeline to T renders the exact
+  frame for that scene time (ease "none" keeps proxy.t equal to timeline time).
+  Call renderAt(0) once at setup so the first frame is correct before any seek.
 - NEVER a free-running render loop: no requestAnimationFrame, no
   renderer.setAnimationLoop, no setInterval driving renders. The engine
   seeks the timeline; it never plays it.
 - Deterministic: NEVER Math.random() or Date.now() — index-derived
   pseudo-random only (integer hash of the particle/element index, e.g.
   Math.imul mixing), baked schedules, finite repeats — never repeat: -1.
-- The canvas is a clip like any other: class="clip" with data-start /
-  data-duration / data-track-index and explicit width/height attributes
-  matching the composition canvas. Size the renderer to those pixels:
+- The canvas is a PLAIN <canvas> nested INSIDE the scene's clip: it carries
+  only explicit width/height attributes matching the composition canvas —
+  NO class="clip", NO data-start / data-duration / data-track-index of its
+  own. The applier derives the scene window from the closest ancestor with
+  data-start; a canvas that declares its own clip window is RELOCATED out of
+  the composition by the timeline normalizer and renders invisible. Size the
+  renderer to the canvas pixels:
   renderer.setPixelRatio(1); renderer.setSize(w, h, false).
 
 ## Performance budget — SwiftShader CPU rasterization
@@ -97,11 +105,10 @@ deadline and ≤4GB memory. Keep scenes cheap:
 - three@0.160.0 ships a UMD build exposing the global THREE — no ES-module
   imports, no bundler, no addons.
 
-## Curated presets — freeform starting points
-The offline catalog ships four curated THREE presets (data-three-* in the
-editor, materialized to a build-time scene). They are NOT a runtime API for
-hand-written code: read each shape, then adapt/extend the code yourself while
-keeping the seek-safe contract above authoritative. Each is a cheap, reliable
+## Curated presets — the PREFERRED way to add 3D (markup API)
+The offline catalog ships four curated THREE presets, declared in MARKUP: the
+worker materializes each canvas into a seek-safe three.js scene at staging
+time, so do NOT hand-write three.js code for them. Each is a cheap, reliable
 start:
 - particleField — additive point cloud (≤2000 THREE.Points, one shared buffer)
   drifting by an index-derived hash; cheap glow, no bloom.
@@ -111,11 +118,32 @@ start:
   light; one hero mesh, no shadows.
 - gradientBlob — a low-segment sphere/torus deforming via index/t math with a
   two-color material gradient.
-Adapt these freely, but never trade away the contract: ONE paused proxy-tween on
-window.__timelines["main"] (onUpdate → renderer.render), no free loop, no
-Math.random / Date.now, finite repeats.
+
+Markup contract — a plain canvas nested inside the scene's clip:
+    <div id="scene-2" class="clip" data-start="3" data-duration="4" data-track-index="0">
+      <canvas id="scene-2-three-1" width="1080" height="1920"
+              data-three-preset="particleField"></canvas>
+    </div>
+- id — REQUIRED and selector-safe: ^[A-Za-z][\\w-]*$ (e.g. scene-2-three-1).
+  A canvas without a valid id, or with an unknown preset, is ignored.
+- data-three-preset — particleField | logoReveal3D | productPedestal |
+  gradientBlob (unknown names are ignored).
+- Optional params: data-three-count (1..2000), data-three-speed (0..4),
+  data-three-scale (0.1..5), data-three-colors ("#rrggbb,#rrggbb" —
+  base,accent). Omitted params use the preset defaults.
+- The canvas declares NO clip window of its own (no class="clip", no
+  data-start / data-duration / data-track-index): the scene window comes from
+  the closest ancestor carrying data-start / data-duration.
+- ONE 3D scene per composition (exactly one canvas with data-three-preset).
+  Keep the vendored three script tag in <head> when the composition uses 3D.
+- The catalog is MARKUP, not a runtime API: never call or reimplement it from
+  hand-written JS. Only hand-write a freeform scene (below) when the catalog
+  genuinely cannot express the idea.
 
 ## Freeform patterns — composing your own seek-safe scene
+Adapt these freely, but never trade away the contract: ONE paused proxy-tween
+BOUND to window.__timelines["main"] (onUpdate → renderer.render), no second
+timeline, no free loop, no Math.random / Date.now, finite repeats.
 - Custom geometry: build BufferGeometry position/color Float32Arrays ONCE at
   setup (deterministic, index-derived scatter via an integer hash of the
   vertex index), then only mutate object.rotation/position/scale inside
