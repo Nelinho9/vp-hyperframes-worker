@@ -44,6 +44,8 @@
  *      build retry loop with bundled substitutes
  *  12. missing_gsap_script / missing_hyperframes_script — runtime script
  *      references absent — error
+ *  12b. missing_three_script — THREE. used without the three.js script tag
+ *      (CLI cli.js:84534 parity, gated on usage; Video Motion Fase 2b) — error
  *
  * V5_28 (incidente 422 `7f37f5b5`, `dispatch failed: worker answered 422`) —
  * hotlinked brand icons as scene media:
@@ -1586,6 +1588,18 @@ export function edgeLintHtml(
       severity: 'error',
       message:
         'Missing HyperFrames runtime script tag: <script src="https://cdn.jsdelivr.net/npm/@heygen/hyperframes@0.7.109/dist/hyperframes.min.js"></script>.',
+    });
+  }
+  // Rule 12b (Video Motion Fase 2b): three.js parity with the CLI's
+  // missing_three_script (cli.js:84534). Gated on THREE. usage — compositions
+  // without 3D never flag. The worker vendors the script offline (CDN →
+  // data-URI), but its absence means the LLM dropped the runtime tag.
+  if (/\bTHREE\./.test(source) && !/<script\b[^>]*src="[^"]*three[^"]*"/i.test(source)) {
+    findings.push({
+      code: 'missing_three_script',
+      severity: 'error',
+      message:
+        'Missing three.js runtime script tag: <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>. The 3D scene will not render without it.',
     });
   }
 

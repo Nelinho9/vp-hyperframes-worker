@@ -176,9 +176,14 @@ that pass \`hyperframes lint\` validation.
   data-start/data-duration of every scene MUST be copied EXACTLY from that
   table. NÃO alteres durações/start das cenas; a tabela é vinculativa —
   the timeline, the audio and the final MP4 are all cut to these timings.
-- Include EXACTLY these two external script tags in <head> — no others:
+- Include these external script tags in <head> — no others:
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@heygen/hyperframes@0.7.109/dist/hyperframes.min.js"></script>
+  The two above are MANDATORY in every composition. This THIRD script is
+  allowed only for three.js scenes — include it whenever the composition
+  uses THREE. (required then: the 3D scene will not render without it, lint
+  missing_three_script) and omit it otherwise:
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
 - NEVER add any other external resource: no cdn.tailwindcss.com script, no
   Google Fonts <link>, no icon/font/image CDNs in <script> or <link> tags.
   The renderer runs OFFLINE — external references are stripped before render

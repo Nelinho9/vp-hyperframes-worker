@@ -1,8 +1,8 @@
 {
   "contract": "build-html-vendor.v1",
   "source_repo": "visttapro (supabase/functions)",
-  "source_commit": "95fa54a57f4eb2c5ed67954fb05af9500f361b99",
-  "synced_at": "2026-12-10T16:34:02.431Z",
+  "source_commit": "4549448bd3845197733ed61a09da9623ed67fd81",
+  "synced_at": "2026-12-10T16:49:28.292Z",
   "node_requirement": ">=22.18 (native TypeScript type stripping)",
   "rewrites": [
     {
@@ -51,11 +51,11 @@
     "video-v4-steps/audioInjection.ts": "c08f837e6ec1c360d6230416a0825bf500591e278f4f8312dbc5f5c7996801d5",
     "video-v4-steps/audioMaterialize.ts": "43e498605d2bc43ba09415d1fd20906a6f04f19b59fa46ec61296ba2ade85985",
     "video-v4-steps/audioStep.ts": "78f00e77d469c8dacd2106ca5e60b4806190373ce0e28ab43b0781c2a454e7a0",
-    "video-v4-steps/buildStep.ts": "88434e0c134d37b9c2106ca1649acdcc602082b13c2e46983b5e12c5eeff17ea",
+    "video-v4-steps/buildStep.ts": "00731d388c1e73e55c3ec35916539209efd1a0d6f4a9eb9c63b0a3af85405ffd",
     "video-v4-steps/captionInjection.ts": "43086ce272c0ef7e2c3d4fe190a701ac33df1e4541588ad2425ee93614758fe5",
     "video-v4-steps/captionStyle.ts": "7b7aa1243c9301abae20e3723944157c8e615f7ed599a338dcfa62d4e50aecdd",
     "video-v4-steps/designStep.ts": "7888a019340018fce8fae32e3a7b644c789f09aff41220dc59fa5679d152f08d",
-    "video-v4-steps/edgeLint.ts": "75649ae79389e550c5eb55a87699d99b2a9bbe1d31fce959f604077c0d64c9c6",
+    "video-v4-steps/edgeLint.ts": "5428e0fa040643a03774fec3443e978960ba9a8acce2e321ad39762b4cb01830",
     "video-v4-steps/mediaUrls.ts": "f2ff98199fcc980c7aab276c6c5a53d659cb996453fd9c0ee53fcb5910716e22",
     "video-v4-steps/storyboardStep.ts": "a03175296cebb8e1b1fda70d2a0a1e804e9b96647562147c5e08752ca071aa9d",
     "video-v4-steps/visualStep.ts": "b090459f09c367f4757025c09b05164c3ad30525e76b5114e6d2b2e3f9b67d4a",
