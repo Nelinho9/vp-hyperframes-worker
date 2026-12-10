@@ -20,6 +20,9 @@
  * Pure functions, no I/O — testable under vitest (worker-sanitize.test.ts).
  */
 
+import { parseHTML } from "linkedom";
+import { collectThreeSpecs, upsertThreeBlock } from "./three-presets.js";
+
 const TWEEN_KEY_RENAME = { left: "x", top: "y" };
 
 /**
@@ -357,4 +360,36 @@ export function extractLintFindings(err) {
     }
   }
   return null;
+}
+
+/**
+ * Video Motion & three.js (Task 6, Important 2) — build-time materialization of
+ * the curated 3D preset family on the staging/persist path.
+ *
+ * The catalog is `data-three-*` attribute-based and authoring is LLM-only (Q3):
+ * the LLM writes `data-three-preset` straight into the built HTML, which never
+ * passes through a patch batch. Without this pass a build→render with no
+ * intervening edit would carry NO `__vp-three-materialized__` block (blank/static
+ * canvas). Called once in server.js stageJob right after sanitizeCompositionForOffline
+ * (the vendored three data-URI is already in </head>, so the boot block finds THREE).
+ *
+ * Byte-idempotent: zero specs → any stale block is stripped and non-3D HTML is
+ * returned unchanged. The parsed linkedom document is used ONLY to collect specs;
+ * the upsert operates on the ORIGINAL string so sanitized bytes (data-URI scripts)
+ * are never re-serialized/drifted. A cheap presence guard skips the parse for the
+ * common non-3D composition.
+ *
+ * @param {string} html sanitized composition HTML
+ * @returns {string}
+ */
+export function materializeThreeBlock(html) {
+  if (typeof html !== "string") return html;
+  if (!/data-three-preset\s*=/.test(html)) return upsertThreeBlock(html, []);
+  let document;
+  try {
+    ({ document } = parseHTML(html));
+  } catch {
+    return html;
+  }
+  return upsertThreeBlock(html, collectThreeSpecs(document));
 }

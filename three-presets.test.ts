@@ -34,7 +34,7 @@ const EXPECTED_CANONICAL =
   '{"particleField":{"kind":"points","count":1200,"size":4,"speed":0.32,"scale":1,"colors":["#7fc4ff","#ffd9a8"],"background":"#05060a"},"logoReveal3D":{"kind":"logo","speed":0.85,"scale":1,"colors":["#dfe6f2","#8fb7ff"],"background":"#05060a"},"productPedestal":{"kind":"pedestal","speed":0.6,"scale":1,"colors":["#cfd8e6","#8fb7ff"],"background":"#0a0c12"},"gradientBlob":{"kind":"blob","speed":0.4,"scale":1,"colors":["#6fa8ff","#ff8fc4"],"background":"#05060a"}}';
 
 /** sha256 da fonte aplicadora — idêntico ao teste do app (paridade byte-exata). */
-const EXPECTED_APPLY_SHA256 = 'da8c09cde002c2f30db7261640f464fa0aeeef321c44c18a44df3578fb5c8353';
+const EXPECTED_APPLY_SHA256 = 'c95059dfdf2229db16de2d64ebb0e4cb2fb18fbf54f6bd77db9703ef5af0aefc';
 
 describe('THREE_PRESETS — tabela canónica (Task 6)', () => {
   it('serialização idêntica nos DOIS repos', () => {
@@ -343,6 +343,29 @@ describe('__vpApplyThree — execução seek-safe (sandbox vm + gsap/THREE mock)
       expect(mock.timelines[0].calls[0].to).toMatchObject({ t: 6, duration: 6, ease: 'none' });
     }
   });
+
+  it('Minor 3: host sem data-duration → duração do proxy clampada à janela da composição', () => {
+    // canvas com data-start=4 mas SEM data-duration (nem ancestral timed):
+    // durS cairia na duração whole da composição (10) e overrunaria o clip.
+    const html = `<div id="m" data-composition-id="m" data-duration="10" data-width="1080" data-height="1920">
+      <canvas id="gl-x" data-start="4" width="1080" height="1920" data-three-preset="particleField"></canvas>
+    </div>`;
+    const { applied, mock } = runApply(html);
+    expect(applied.length).toBe(1);
+    const call = mock.timelines[0].calls[0];
+    expect(call.pos).toBe(4);
+    // durS = rootDur - ws = 10 - 4 = 6 (não 10).
+    expect(call.to).toMatchObject({ t: 6, duration: 6, ease: 'none' });
+  });
+
+  it('Minor 4: preset de cadeia de protótipo (constructor/toString) é ignorado', () => {
+    for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      const html = `<div id="m" data-composition-id="m" data-duration="6">
+        <canvas id="gl-x" data-start="0" data-duration="6" width="1080" height="1920" data-three-preset="${name}"></canvas>
+      </div>`;
+      expect(runApply(html).applied).toEqual([]);
+    }
+  });
 });
 
 // ─── collectThreeSpecs / upsertThreeBlock ───────────────────────────────────
@@ -369,6 +392,12 @@ describe('collectThreeSpecs — coleta determinística do DOM', () => {
   it('lista vazia quando nada tem preset ativo', () => {
     expect(specsFromHtml(`<div><canvas id="a"></canvas></div>`)).toEqual([]);
     expect(specsFromHtml(`<div><canvas id="a" data-three-preset="none"></canvas></div>`)).toEqual([]);
+  });
+
+  it('Minor 4: coletor ignora presets da cadeia de protótipo (Object.hasOwn)', () => {
+    for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      expect(specsFromHtml(`<div><canvas id="a" data-three-preset="${name}"></canvas></div>`)).toEqual([]);
+    }
   });
 });
 

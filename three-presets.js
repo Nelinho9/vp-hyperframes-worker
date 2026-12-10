@@ -105,13 +105,14 @@ export const THREE_APPLY_SOURCE = [
   "    var eid = el.id;",
   "    if (!eid || !/^[A-Za-z][\\w-]*$/.test(eid)) return null;",
   "    var pname = el.getAttribute('data-three-preset');",
-  "    var p = (pname && T[pname]) ? T[pname] : null;",
+  "    var p = (pname && Object.prototype.hasOwnProperty.call(T, pname)) ? T[pname] : null;",
   "    if (!p) return null;",
   "    var host = el.closest ? el.closest('[data-start]') : null;",
   "    var ws = 0, wd = null;",
   "    if (host) { var hs = parseFloat(host.getAttribute('data-start')); if (isFinite(hs) && hs >= 0) { ws = hs; var hd = parseFloat(host.getAttribute('data-duration')); if (isFinite(hd) && hd > 0) wd = hd; } }",
   "    var durS = wd != null ? wd : (rootDur != null ? rootDur : DEFDUR);",
   "    if (!(durS > 0)) return null;",
+  "    if (rootDur != null && ws + durS > rootDur) durS = Math.max(0.05, rootDur - ws);",
   "    var speed = clampNum(el.getAttribute('data-three-speed'), 0, 4, p.speed);",
   "    var scale = clampNum(el.getAttribute('data-three-scale'), 0.1, 5, p.scale);",
   "    var count = Math.round(clampNum(el.getAttribute('data-three-count'), 1, MAXP, p.count || 0));",
@@ -232,6 +233,7 @@ export const THREE_APPLY_SOURCE = [
   "      for (var gi = 0; gi < geos.length; gi++) { try { geos[gi].dispose(); } catch (eG) {} }",
   "      for (var mi = 0; mi < mats.length; mi++) { try { mats[mi].dispose(); } catch (eM) {} }",
   "      try { renderer.dispose(); } catch (eR) {}",
+  "      try { renderer.forceContextLoss(); } catch (eFL) {}",
   "    };",
   "    return { tween: tw, dispose: dispose };",
   "  }",
@@ -264,7 +266,7 @@ export function collectThreeSpecs(root) {
     const id = el.id;
     if (!id || !SELECTOR_SAFE_ID_RE.test(`#${id}`)) continue;
     const pname = el.getAttribute("data-three-preset");
-    if (!pname || !THREE_PRESETS[pname]) continue;
+    if (!pname || !Object.prototype.hasOwnProperty.call(THREE_PRESETS, pname)) continue;
     /** @type {Record<string, unknown>} */
     const spec = { sel: `#${id}`, preset: pname };
     const countRaw = parseFloat(el.getAttribute("data-three-count"));
