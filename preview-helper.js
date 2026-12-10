@@ -820,13 +820,15 @@ export const PREVIEW_HELPER_SCRIPT = `(function () {
   }
 
   // Task 7 (Video Motion 2e): chave ordenada dos ids dos canvases 3D presentes.
+  // Filtro CANVAS (consistente com isThreeSceneEl): um não-canvas com
+  // data-three-preset NÃO conta como cena 3D e nunca deve disparar re-aplicação.
   // Comparada antes/depois de um lote de patches para detetar insert/remove
   // estrutural de uma cena 3D (gatilho da re-materialização). Props three num
   // canvas existente NÃO mudam a chave — o authoring 3D é LLM-only/passivo, pelo
   // que não há patches de props three no fluxo do editor; evitar recriar o
   // renderer sobre um canvas vivo é o que mantém o contexto WebGL saudável.
   function threeCanvasKey() {
-    var els = document.querySelectorAll('[data-three-preset]');
+    var els = document.querySelectorAll('canvas[data-three-preset]');
     var ids = [];
     for (var i = 0; i < els.length; i++) { if (els[i].id) ids.push(els[i].id); }
     ids.sort();
@@ -1163,7 +1165,7 @@ export const PREVIEW_HELPER_SCRIPT = `(function () {
       var applied = [];
       try { applied = __vpApplyThree() || []; } catch (eThreeBoot) { /* nunca quebrar o preview */ }
       var hasCanvas = false;
-      try { hasCanvas = !!document.querySelector('[data-three-preset]'); } catch (eQ3) { /* sem DOM */ }
+      try { hasCanvas = !!document.querySelector('canvas[data-three-preset]'); } catch (eQ3) { /* sem DOM */ }
       if (applied.length > 0 || !hasCanvas || tries >= 20) return;
       setTimeout(attempt, 100);
     }

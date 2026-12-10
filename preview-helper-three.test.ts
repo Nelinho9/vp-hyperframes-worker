@@ -35,6 +35,9 @@ describe("PREVIEW_HELPER_SCRIPT x three (Task 7)", () => {
     expect(PREVIEW_HELPER_SCRIPT).toContain("threeCanvasKey");
     expect(PREVIEW_HELPER_SCRIPT).toContain("threeKeyBefore");
     expect(PREVIEW_HELPER_SCRIPT).toContain("threeCanvasKey() !== threeKeyBefore");
+    // Filtro CANVAS consistente com isThreeSceneEl (Minor 4): um não-canvas com
+    // data-three-preset não dispara re-aplicação.
+    expect(PREVIEW_HELPER_SCRIPT).toContain("querySelectorAll('canvas[data-three-preset]')");
   });
 
   it("canvas data-three-* é cena passiva: sem edição inline (dblclick) e elementType 3d", () => {
