@@ -29,14 +29,21 @@
 
 // ─── Contratos ─────────────────────────────────────────────────────────────
 
-/** Localização de um objeto numa URL de storage Supabase. */
+/** Localização de um objeto numa URL de storage (Supabase ou Cloudflare R2). */
 export interface StorageLocation {
   bucket: string;
   /** Path relativo à bucket (pode conter subpastas), já descodificado. */
   path: string;
-  /** `token` da query (apenas no formato `sign`). */
+  /** `token` da query (apenas no formato `sign` Supabase). */
   token?: string;
   kind: 'sign' | 'public';
+  /** Origem reconhecida (dual-format: Supabase ou R2). */
+  format?: 'supabase' | 'r2-public' | 'r2-presigned';
+  amzAlgorithm?: string;
+  amzCredential?: string;
+  amzDate?: string;
+  amzExpires?: string;
+  amzSignature?: string;
 }
 
 /** Payload do JWT de leitura assinada (só os campos que nos interessam). */
@@ -138,11 +145,63 @@ export const CAPTURE_SIGNED_TTL_SEC = 7 * 24 * 3600;
 
 // ─── Parsing de URL de storage ──────────────────────────────────────────────
 
+// Buckets conhecidos da plataforma para reconhecer URLs R2 CDN/presigned sem
+// casar hosts externos arbitrários. Mantido inline para que mediaUrls.ts
+// continue auto-contido e sincronizável no worker (`sync-build-modules.mjs`).
+const KNOWN_STORAGE_BUCKETS = new Set([
+  'avatars',
+  'clean-images',
+  'creative-inputs',
+  'creative-outputs',
+  'creative-uploads',
+  'public-assets',
+  'video-artifacts',
+  'video-assets',
+  'video-drafts',
+  'video-finals',
+  'video-screenshots',
+  'video-thumbs',
+  'video-uploads',
+  'videos',
+]);
+
 // `/storage/v1/object/sign/<bucket>/<path>` e `…/object/public/<bucket>/<path>`.
 // O path pode ter subpastas; pára em `?`/`#` (query/âncora). Match por PATH,
 // nunca por host, para funcionar com qualquer projeto Supabase.
 const STORAGE_URL_RE = /\/storage\/v1\/object\/(sign|public)\/([^/?#]+)\/([^?#]*)/i;
 const TOKEN_QUERY_RE = /[?&]token=([^&#]*)/i;
+const AMZ_DATE_RE = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/;
+const AMZ_SIG_RE = /^[0-9a-f]{64}$/i;
+
+function readEnvHost(envKey: string): string | null {
+  const runtime = globalThis as typeof globalThis & {
+    Deno?: { env?: { get(key: string): string | undefined } };
+    process?: { env?: Record<string, string | undefined> };
+  };
+  const raw = typeof runtime.Deno?.env?.get === 'function'
+    ? runtime.Deno.env.get(envKey)
+    : runtime.process?.env?.[envKey];
+  if (!raw) return null;
+  try {
+    return new URL(raw).host.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function parseAmzDateMs(amzDate: string): number | null {
+  const m = AMZ_DATE_RE.exec(amzDate);
+  if (!m) return null;
+  const ms = Date.UTC(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    Number(m[4]),
+    Number(m[5]),
+    Number(m[6]),
+  );
+  return Number.isFinite(ms) ? ms : null;
+}
 
 function safeDecode(value: string): string {
   try {
@@ -153,21 +212,74 @@ function safeDecode(value: string): string {
 }
 
 /**
- * Interpreta uma URL de storage Supabase. Devolve `null` para tudo o que não
- * seja storage nosso (externos, `data:`, relativos, blobs) — quem chama
- * decide o âmbito; este módulo nunca inventa uma bucket.
+ * Interpreta uma URL de storage Supabase ou Cloudflare R2 (CDN público ou
+ * presigned S3). Devolve `null` para tudo o que não seja storage nosso
+ * (externos, `data:`, relativos, blobs).
  */
 export function parseStorageUrl(url: unknown): StorageLocation | null {
   if (typeof url !== 'string' || url.length === 0) return null;
   const match = STORAGE_URL_RE.exec(url);
-  if (!match) return null;
-  const kind: StorageLocation['kind'] = match[1].toLowerCase() === 'public' ? 'public' : 'sign';
-  const bucket = safeDecode(match[2]);
-  const path = safeDecode(match[3]);
-  if (!bucket || !path) return null;
-  const tokenMatch = TOKEN_QUERY_RE.exec(url);
-  const token = tokenMatch && tokenMatch[1] ? safeDecode(tokenMatch[1]) : undefined;
-  return { bucket, path, kind, ...(token ? { token } : {}) };
+  if (match) {
+    const kind: StorageLocation['kind'] = match[1].toLowerCase() === 'public' ? 'public' : 'sign';
+    const bucket = safeDecode(match[2]);
+    const path = safeDecode(match[3]);
+    if (!bucket || !path) return null;
+    const tokenMatch = TOKEN_QUERY_RE.exec(url);
+    const token = tokenMatch && tokenMatch[1] ? safeDecode(tokenMatch[1]) : undefined;
+    return { bucket, path, kind, format: 'supabase', ...(token ? { token } : {}) };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  const host = parsed.host.toLowerCase();
+  const hostname = parsed.hostname.toLowerCase();
+  const segments = parsed.pathname.replace(/^\/+/, '').split('/');
+
+  // R2 presigned S3: https://<acct>.r2.cloudflarestorage.com/<r2Bucket>/<bucket>/<path>?X-Amz-...
+  const configuredEndpointHost = readEnvHost('R2_ENDPOINT');
+  const isR2Endpoint =
+    hostname.endsWith('.r2.cloudflarestorage.com') ||
+    (configuredEndpointHost !== null && host === configuredEndpointHost);
+  if (isR2Endpoint && segments.length >= 3) {
+    const bucket = safeDecode(segments[1]);
+    const path = safeDecode(segments.slice(2).join('/'));
+    if (bucket && KNOWN_STORAGE_BUCKETS.has(bucket) && path) {
+      const amzAlgorithm = parsed.searchParams.get('X-Amz-Algorithm') ?? undefined;
+      const amzCredential = parsed.searchParams.get('X-Amz-Credential') ?? undefined;
+      const amzDate = parsed.searchParams.get('X-Amz-Date') ?? undefined;
+      const amzExpires = parsed.searchParams.get('X-Amz-Expires') ?? undefined;
+      const amzSignature = parsed.searchParams.get('X-Amz-Signature') ?? undefined;
+      return {
+        bucket,
+        path,
+        kind: 'sign',
+        format: 'r2-presigned',
+        ...(amzAlgorithm ? { amzAlgorithm } : {}),
+        ...(amzCredential ? { amzCredential } : {}),
+        ...(amzDate ? { amzDate } : {}),
+        ...(amzExpires ? { amzExpires } : {}),
+        ...(amzSignature ? { amzSignature } : {}),
+      };
+    }
+  }
+
+  // R2 public CDN: https://<r2PublicHost>/<bucket>/<path>
+  const configuredPublicHost = readEnvHost('R2_PUBLIC_BASE_URL') ?? 'cdn.visttapro.com';
+  const isR2PublicHost = host === configuredPublicHost || hostname === 'cdn.visttapro.com';
+  if (isR2PublicHost && segments.length >= 2) {
+    const bucket = safeDecode(segments[0]);
+    const path = safeDecode(segments.slice(1).join('/'));
+    if (bucket && KNOWN_STORAGE_BUCKETS.has(bucket) && path) {
+      return { bucket, path, kind: 'public', format: 'r2-public' };
+    }
+  }
+
+  return null;
 }
 
 function hostOf(url: string): string | null {
@@ -201,6 +313,12 @@ function hasUnsafePathSegments(path: string): boolean {
 function isFreshSignedMediaUrl(url: string, nowMs: number, minRemainingTtlSec: number): boolean {
   if (!auditSignedMediaUrl(url, nowMs).ok) return false;
   const location = parseStorageUrl(url);
+  if (location?.format === 'r2-presigned') {
+    const startMs = location.amzDate ? parseAmzDateMs(location.amzDate) : null;
+    const expiresSec = location.amzExpires && /^\d+$/.test(location.amzExpires) ? Number(location.amzExpires) : NaN;
+    if (startMs === null || !Number.isFinite(expiresSec) || expiresSec <= 0) return false;
+    return startMs + expiresSec * 1000 - nowMs >= minRemainingTtlSec * 1000;
+  }
   const payload = location?.token ? decodeSignedTokenPayload(location.token) : null;
   const exp = typeof payload?.exp === 'number' && Number.isFinite(payload.exp) ? payload.exp : undefined;
   if (exp === undefined) return false;
@@ -258,6 +376,29 @@ export function decodeSignedTokenPayload(token: unknown): SignedTokenPayload | n
 export function auditSignedMediaUrl(url: unknown, nowMs: number = Date.now()): MediaUrlAudit {
   const parsed = parseStorageUrl(url);
   if (!parsed) return { ok: true };
+
+  if (parsed.format === 'r2-presigned') {
+    if (
+      parsed.amzAlgorithm !== 'AWS4-HMAC-SHA256' ||
+      !parsed.amzCredential ||
+      !parsed.amzDate ||
+      !parsed.amzExpires ||
+      !parsed.amzSignature ||
+      !AMZ_SIG_RE.test(parsed.amzSignature)
+    ) {
+      return { ok: false, code: 'malformed', path: parsed.path };
+    }
+    const startMs = parseAmzDateMs(parsed.amzDate);
+    const expiresSec = /^\d+$/.test(parsed.amzExpires) ? Number(parsed.amzExpires) : NaN;
+    if (startMs === null || !Number.isFinite(expiresSec) || expiresSec <= 0) {
+      return { ok: false, code: 'malformed', path: parsed.path };
+    }
+    if (startMs + expiresSec * 1000 <= nowMs) {
+      return { ok: false, code: 'expired', path: parsed.path };
+    }
+    return { ok: true };
+  }
+
   if (!parsed.token) return { ok: false, code: 'malformed', path: parsed.path };
   const payload = decodeSignedTokenPayload(parsed.token);
   if (!payload) return { ok: false, code: 'malformed', path: parsed.path };

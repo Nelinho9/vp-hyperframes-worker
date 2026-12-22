@@ -23,6 +23,11 @@
 import express from "express";
 import { spawn } from "child_process";
 import { createClient } from "@supabase/supabase-js";
+import {
+  resolveAllowedStorageHosts,
+  resolveR2ControlPlaneOrigins,
+  withR2StorageAdapter,
+} from "./r2-storage.js";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, copyFileSync } from "fs";
 import { join, basename, dirname } from "path";
 import { fetchBounded } from "./bounded-fetch.js";
@@ -105,7 +110,7 @@ export function createSupabaseStorageClient(url, key, factory = createClient, wa
     return { client: null, error };
   }
   try {
-    return { client: factory(url, key), error: null };
+    return { client: withR2StorageAdapter(factory(url, key)), error: null };
   } catch (err) {
     const error = err?.message ?? String(err);
     warn(`SUPABASE_CLIENT_UNAVAILABLE: ${error}`);
@@ -217,10 +222,7 @@ export async function postCallback(url, secret, payload, options = {}) {
         maxBytes: 16_384,
         consumeBody: false,
         policy: "control-plane",
-        trustedOrigins: (process.env.WORKER_CONTROL_PLANE_ORIGINS ?? "")
-          .split(",")
-          .map((origin) => origin.trim())
-          .filter(Boolean),
+        trustedOrigins: resolveR2ControlPlaneOrigins(),
         init: {
           method: "POST",
           headers: {
@@ -503,10 +505,7 @@ export async function fetchCompositionRef(refUrl, options = {}) {
     consumeBody: true,
     maxBytes,
     policy: "control-plane",
-    trustedOrigins: (process.env.WORKER_CONTROL_PLANE_ORIGINS ?? "")
-      .split(",")
-      .map((origin) => origin.trim())
-      .filter(Boolean),
+    trustedOrigins: resolveR2ControlPlaneOrigins(),
   });
   if (!response.ok) {
     throw new Error(`ref fetch ${response.status}`);
@@ -520,10 +519,7 @@ export async function uploadToSignedUrl(url, body, contentType) {
     timeoutMs: 60_000,
     consumeBody: false,
     policy: "control-plane",
-    trustedOrigins: (process.env.WORKER_CONTROL_PLANE_ORIGINS ?? "")
-      .split(",")
-      .map((origin) => origin.trim())
-      .filter(Boolean),
+    trustedOrigins: resolveR2ControlPlaneOrigins(),
     init: {
       method: "PUT",
       headers: { "Content-Type": contentType },
@@ -716,8 +712,12 @@ async function stageBuildHtmlJob(body) {
   const job = jobs.get(body.job_id);
   if (!job) throw new Error("BUILD_JOB_NOT_FOUND");
   const startTime = Date.now();
-  let storageHost = "";
-  try { storageHost = new URL(SUPABASE_URL).host.toLowerCase(); } catch { /* sem storage host */ }
+  const storageHosts = resolveAllowedStorageHosts({
+    SUPABASE_URL,
+    R2_ENDPOINT: process.env.R2_ENDPOINT,
+    R2_PUBLIC_BASE_URL: process.env.R2_PUBLIC_BASE_URL,
+  });
+  const storageHost = storageHosts[0] || "";
   let result;
   try {
     result = await runBuildHtmlJob({
@@ -728,6 +728,7 @@ async function stageBuildHtmlJob(body) {
       workerOrigin: job.public_origin || `http://127.0.0.1:${PORT}`,
       workerSecret: WORKER_SECRET,
       storageHost,
+      storageHosts,
       fetchImpl: fetch,
       log: console.log,
     });
@@ -1443,23 +1444,28 @@ function resolveJobById(id) {
 }
 
 const STORAGE_SIGNED_PATH_RE = /^\/storage\/v1\/object\/sign\/(video-artifacts|video-assets|video-screenshots)\/(.+)$/;
+const R2_PREVIEW_BUCKETS = new Set(["video-artifacts", "video-assets", "video-screenshots"]);
 
 /**
- * Re-sign expired own-project Supabase Storage URLs embedded inside immutable
- * published HTML when restoring a preview job after worker restart/redeploy.
- * Keeps `head.content_hash` intact on the authority record; only the local
- * staged preview bytes receive fresh signed tokens.
+ * Re-sign expired own-project Supabase or Cloudflare R2 Storage URLs embedded
+ * inside immutable published HTML when restoring a preview job after worker
+ * restart/redeploy. Keeps `head.content_hash` intact on the authority record;
+ * only the local staged preview bytes receive fresh signed tokens.
  */
-export async function refreshPreviewStorageUrls(html, projectId, deps = { supabase, storageUrl: SUPABASE_URL }) {
-  if (typeof html !== "string" || !html || !deps?.supabase || !deps?.storageUrl || !ORCHESTRATOR_PROJECT_ID_RE.test(projectId)) {
+export async function refreshPreviewStorageUrls(html, projectId, deps = { supabase, storageUrl: SUPABASE_URL, r2Endpoint: process.env.R2_ENDPOINT }) {
+  if (typeof html !== "string" || !html || !deps?.supabase || !ORCHESTRATOR_PROJECT_ID_RE.test(projectId)) {
     return html;
   }
   let storageOrigin = "";
-  try {
-    storageOrigin = new URL(deps.storageUrl).origin;
-  } catch {
-    return html;
+  if (deps.storageUrl) {
+    try { storageOrigin = new URL(deps.storageUrl).origin; } catch { storageOrigin = ""; }
   }
+  let r2EndpointOrigin = "";
+  const rawR2Endpoint = deps.r2Endpoint ?? process.env.R2_ENDPOINT ?? "";
+  if (rawR2Endpoint) {
+    try { r2EndpointOrigin = new URL(rawR2Endpoint).origin; } catch { r2EndpointOrigin = ""; }
+  }
+  if (!storageOrigin && !r2EndpointOrigin) return html;
 
   const urls = Array.from(new Set(html.match(/https?:\/\/[^\s"'<>)]+/gi) || []));
   if (urls.length === 0) return html;
@@ -1511,13 +1517,28 @@ export async function refreshPreviewStorageUrls(html, projectId, deps = { supaba
     } catch {
       continue;
     }
-    if (parsed.origin !== storageOrigin) continue;
-    const match = STORAGE_SIGNED_PATH_RE.exec(parsed.pathname);
-    if (!match) continue;
-    const bucket = match[1];
+    let bucket = "";
+    let rawObjectPath = "";
+    if (storageOrigin && parsed.origin === storageOrigin) {
+      const match = STORAGE_SIGNED_PATH_RE.exec(parsed.pathname);
+      if (!match) continue;
+      bucket = match[1];
+      rawObjectPath = match[2];
+    } else if (
+      (r2EndpointOrigin && parsed.origin === r2EndpointOrigin) ||
+      parsed.hostname.toLowerCase().endsWith(".r2.cloudflarestorage.com")
+    ) {
+      if (!parsed.searchParams.has("X-Amz-Signature")) continue;
+      const segs = parsed.pathname.replace(/^\/+/, "").split("/");
+      if (segs.length < 3 || !R2_PREVIEW_BUCKETS.has(segs[1])) continue;
+      bucket = segs[1];
+      rawObjectPath = segs.slice(2).join("/");
+    } else {
+      continue;
+    }
     let objectPath;
     try {
-      objectPath = decodeURIComponent(match[2]);
+      objectPath = decodeURIComponent(rawObjectPath);
     } catch {
       continue;
     }

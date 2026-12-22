@@ -51,7 +51,7 @@ function reject(code, status = 400) {
  * No authority is inferred from input HTML or request body. Invalid encoding
  * cannot establish equivalence; callers receive the usual structured 409.
  */
-function storageIdentity(src, storageUrl) {
+function storageIdentity(src, storageUrl, extraOptions = {}) {
   try {
     if (RAW_PATH.test(src)) {
       const configured = new URL(storageUrl);
@@ -61,7 +61,31 @@ function storageIdentity(src, storageUrl) {
     const url = new URL(src);
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null;
     const match = /^\/storage\/v1\/object(?:\/(?:sign|public|authenticated))?\/([^/]+)\/(.+)$/.exec(url.pathname);
-    return match ? JSON.stringify([url.origin, decodeURIComponent(match[1]), decodeURIComponent(match[2])]) : null;
+    if (match) {
+      return JSON.stringify([url.origin, decodeURIComponent(match[1]), decodeURIComponent(match[2])]);
+    }
+    const r2Endpoint = extraOptions.r2Endpoint ?? process.env.R2_ENDPOINT;
+    let r2Origin = null;
+    if (r2Endpoint) {
+      try { r2Origin = new URL(r2Endpoint).origin; } catch { r2Origin = null; }
+    }
+    const isR2 =
+      url.hostname.toLowerCase().endsWith('.r2.cloudflarestorage.com') ||
+      (r2Origin !== null && url.origin === r2Origin);
+    if (isR2) {
+      const segs = url.pathname.replace(/^\/+/, '').split('/');
+      if (segs.length >= 3) {
+        const canonicalOrigin = (() => {
+          try { return new URL(storageUrl).origin; } catch { return url.origin; }
+        })();
+        return JSON.stringify([
+          canonicalOrigin,
+          decodeURIComponent(segs[1]),
+          decodeURIComponent(segs.slice(2).join('/')),
+        ]);
+      }
+    }
+    return null;
   } catch {
     return null;
   }

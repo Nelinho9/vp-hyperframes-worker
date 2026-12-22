@@ -291,13 +291,17 @@ export async function runBuildHtmlJob(args) {
 
   // Canonicalização dos media capturado (paridade com o builder edge, V5_32
   // Fase A): re-assina por PATH antes do lint; escopo fail-closed da captura.
+  const allowedHosts = Array.from(new Set([
+    ...(Array.isArray(args.storageHosts) ? args.storageHosts : []),
+    ...(args.storageHost ? [args.storageHost] : []),
+  ].map((h) => String(h || '').toLowerCase()).filter(Boolean)));
   const canonicalizeMedia = async (html) => {
     const captureId = await loadLinkedCaptureId(supabase, projectId);
     return canonicalizeCaptureMedia(html, {
       buckets: CAPTURE_MEDIA_BUCKETS,
       ttlSec: CAPTURE_SIGNED_TTL_SEC,
       allowedDirectories: captureId ? [`captures/${captureId}`] : [],
-      ...(args.storageHost ? { allowedHosts: [args.storageHost] } : {}),
+      ...(allowedHosts.length > 0 ? { allowedHosts } : {}),
       async listNames(bucket, prefix) {
         if (!CAPTURE_MEDIA_BUCKETS.includes(bucket)) return null;
         const { data, error } = await supabase.storage.from(bucket).list(prefix, { limit: 1000 });

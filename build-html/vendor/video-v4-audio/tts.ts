@@ -378,7 +378,7 @@ export async function synthesizeSegment(
         now: io.now,
         sleep: io.sleep,
       });
-      if (gRes.ok) {
+      if (gRes.ok === true) {
         io.log?.(`[tts] segment ${ordinal} synthesized via Google ${gRes.model} (voice=${gRes.voiceName})`);
         return await finalizeAudioBytes(io, args, gRes.bytes, gRes.contentType, entry);
       }
